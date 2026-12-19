@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Check, Pencil, RefreshCw, Trash2, X } from 'lucide-react';
+import { Check, Landmark, Loader2, Pencil, RefreshCw, Trash2, X } from 'lucide-react';
 import { useFinance } from '../store/financeStore';
 import { InvestmentMovementType } from '../types/finance';
 import { formatBRL, formatDateBR } from '../utils/formatters';
@@ -27,10 +27,14 @@ function parseMoney(raw: string): number {
 
 interface InvestmentStatementTabProps {
   cdiAnnual?: number;
+  netOfIr?: boolean;
+  onChangeNetOfIr?: (next: boolean) => void;
 }
 
 export const InvestmentStatementTab: React.FC<InvestmentStatementTabProps> = ({
   cdiAnnual = 11.15,
+  netOfIr = true,
+  onChangeNetOfIr,
 }) => {
   const {
     investments,
@@ -39,7 +43,12 @@ export const InvestmentStatementTab: React.FC<InvestmentStatementTabProps> = ({
     updateInvestmentMovement,
     deleteInvestmentMovement,
     applyCdiYieldUntilToday,
+    reconcileInvestmentBalance,
   } = useFinance();
+
+  const [recalcId, setRecalcId] = useState<string | null>(null);
+  const [syncAssetId, setSyncAssetId] = useState<string | null>(null);
+  const [syncBalanceInput, setSyncBalanceInput] = useState('');
 
   // Filters for monthly/detailed statement
   const [filterAssetId, setFilterAssetId] = useState<string>('all');
@@ -232,9 +241,38 @@ export const InvestmentStatementTab: React.FC<InvestmentStatementTabProps> = ({
           <div>
             <h3 className="text-sm font-semibold">Extrato Total por Investimento</h3>
             <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-              Clique em <strong>Editar</strong> para corrigir entradas, saídas, rendimentos, data inicial, nome, banco ou % CDI — e use <strong>Recalcular</strong> para refazer o CDI desde a data inicial.
+              Use <strong>Recalcular</strong> (CDI real dia a dia do BCB), <strong>Bater banco</strong> (para igualar ao centavo com seu app) ou <strong>Editar</strong>.
             </p>
           </div>
+          {onChangeNetOfIr && (
+            <div
+              className="inline-flex p-0.5 rounded-xl border"
+              style={{ backgroundColor: 'var(--bg-muted)', borderColor: 'var(--border-subtle)' }}
+            >
+              <button
+                type="button"
+                onClick={() => onChangeNetOfIr(true)}
+                className="px-2.5 py-1 rounded-lg text-[10.5px] font-medium cursor-pointer"
+                style={{
+                  backgroundColor: netOfIr ? 'var(--bg-card)' : 'transparent',
+                  color: netOfIr ? 'var(--text-primary)' : 'var(--text-muted)',
+                }}
+              >
+                Líquido (c/ IR)
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeNetOfIr(false)}
+                className="px-2.5 py-1 rounded-lg text-[10.5px] font-medium cursor-pointer"
+                style={{
+                  backgroundColor: !netOfIr ? 'var(--bg-card)' : 'transparent',
+                  color: !netOfIr ? 'var(--text-primary)' : 'var(--text-muted)',
+                }}
+              >
+                Bruto
+              </button>
+            </div>
+          )}
         </div>
 
         {assetSummaries.length === 0 ? (
@@ -449,22 +487,95 @@ export const InvestmentStatementTab: React.FC<InvestmentStatementTabProps> = ({
                             <X size={13} />
                           </button>
                         </div>
+                      ) : syncAssetId === asset.id ? (
+                        <div className="inline-flex items-center gap-1">
+                          <input
+                            type="text"
+                            autoFocus
+                            value={syncBalanceInput}
+                            onChange={(e) => setSyncBalanceInput(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                const val = parseMoney(syncBalanceInput);
+                                if (val > 0) reconcileInvestmentBalance(asset.id, val);
+                                setSyncAssetId(null);
+                                setSyncBalanceInput('');
+                              } else if (e.key === 'Escape') {
+                                setSyncAssetId(null);
+                              }
+                            }}
+                            placeholder="Saldo no banco"
+                            className="viora-input w-24 px-2 py-1 text-[11px] text-right tabular-nums"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const val = parseMoney(syncBalanceInput);
+                              if (val > 0) reconcileInvestmentBalance(asset.id, val);
+                              setSyncAssetId(null);
+                              setSyncBalanceInput('');
+                            }}
+                            className="px-2 py-1 rounded-lg text-[10.5px] font-semibold text-white cursor-pointer"
+                            style={{ backgroundColor: 'var(--accent-primary)' }}
+                          >
+                            OK
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setSyncAssetId(null)}
+                            className="p-1 rounded hover:bg-[var(--bg-muted)] cursor-pointer"
+                            style={{ color: 'var(--text-muted)' }}
+                          >
+                            <X size={12} />
+                          </button>
+                        </div>
                       ) : (
                         <div className="inline-flex items-center gap-1">
                           {asset.assetClass === 'renda_fixa' && asset.cdiPercent && (
                             <button
                               type="button"
-                              onClick={() => applyCdiYieldUntilToday(asset.id, cdiAnnual, true)}
-                              className="px-2 py-1 rounded-lg text-[10.5px] font-medium inline-flex items-center gap-1 cursor-pointer hover:opacity-90"
+                              disabled={recalcId === asset.id}
+                              onClick={async () => {
+                                setRecalcId(asset.id);
+                                try {
+                                  await applyCdiYieldUntilToday(asset.id, cdiAnnual, {
+                                    fromStart: true,
+                                    netOfIr,
+                                  });
+                                } finally {
+                                  setRecalcId(null);
+                                }
+                              }}
+                              className="px-2 py-1 rounded-lg text-[10.5px] font-medium inline-flex items-center gap-1 cursor-pointer hover:opacity-90 disabled:opacity-60"
                               style={{
                                 backgroundColor: 'var(--income-soft)',
                                 color: 'var(--income)',
                               }}
-                              title="Recalcular rendimento CDI desde a data inicial com base nas entradas e saídas atuais"
+                              title={`Recalcular com CDI histórico real do BCB (${netOfIr ? 'líquido c/ IR' : 'bruto'})`}
                             >
-                              <RefreshCw size={11} /> Recalcular
+                              {recalcId === asset.id ? (
+                                <Loader2 size={11} className="animate-spin" />
+                              ) : (
+                                <RefreshCw size={11} />
+                              )}
+                              Recalcular
                             </button>
                           )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSyncAssetId(asset.id);
+                              setSyncBalanceInput(String(summary.currentBalance.toFixed(2)).replace('.', ','));
+                            }}
+                            className="px-2 py-1 rounded-lg text-[10.5px] font-medium inline-flex items-center gap-1 cursor-pointer hover:opacity-90"
+                            style={{
+                              backgroundColor: 'var(--accent-soft)',
+                              color: 'var(--accent-secondary)',
+                            }}
+                            title="Digitar o saldo exato que aparece no app do banco para igualar o rendimento até o centavo"
+                          >
+                            <Landmark size={11} /> Bater banco
+                          </button>
                           <button
                             type="button"
                             onClick={() => startEditAsset(asset.id)}

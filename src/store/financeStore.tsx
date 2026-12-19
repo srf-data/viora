@@ -26,7 +26,10 @@ import {
   DEMO_STOCK_TRADES,
 } from '../data/seedData';
 import { addMonthsISO, generateId } from '../utils/formatters';
-import { computeCdiAccruedSince } from '../utils/bcbRates';
+import {
+  computeDailyCdiYieldFromMovements,
+  fetchBcbCdiDailySeries,
+} from '../utils/bcbRates';
 import {
   ensureBaselineMovements,
   findInitialMovementId,
@@ -135,7 +138,12 @@ interface FinanceContextValue {
       currentTotal?: number;
     }
   ) => void;
-  applyCdiYieldUntilToday: (targetId: string | 'all', cdiAnnual: number, fromStart?: boolean) => number;
+  applyCdiYieldUntilToday: (
+    targetId: string | 'all',
+    cdiAnnual: number,
+    options?: { fromStart?: boolean; netOfIr?: boolean }
+  ) => Promise<number>;
+  reconcileInvestmentBalance: (id: string, targetBankBalance: number) => void;
   importInvestmentsBatch: (assets: Omit<InvestmentAsset, 'id'>[]) => number;
   redeemInvestment: (id: string, redeemAmount: number, targetAccountId: string) => void;
   deleteInvestment: (id: string) => void;
@@ -1045,83 +1053,172 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     showToast('Movimentação removida e saldo recalculado.', true);
   };
 
-  const applyCdiYieldUntilToday = (
+  const applyCdiYieldUntilToday = async (
     targetId: string | 'all',
     cdiAnnual: number,
-    fromStart = false
-  ): number => {
+    options?: { fromStart?: boolean; netOfIr?: boolean }
+  ): Promise<number> => {
     const todayISO = new Date().toISOString().slice(0, 10);
+    const fromStart = options?.fromStart ?? false;
+    const netOfIr = options?.netOfIr ?? true;
+
+    const candidates = (data.investments ?? []).filter(
+      (inv) =>
+        (targetId === 'all' || inv.id === targetId) &&
+        inv.assetClass === 'renda_fixa' &&
+        inv.cdiPercent &&
+        inv.cdiPercent > 0
+    );
+
+    if (candidates.length === 0) {
+      showToast('Nenhum ativo indexado ao CDI encontrado para calcular.');
+      return 0;
+    }
+
+    // Find earliest date across candidates to fetch BCB historical daily series in one request
+    let earliestISO = todayISO;
+    for (const inv of candidates) {
+      const movs = ensureBaselineMovements(inv);
+      const firstMovDate =
+        movs.length > 0
+          ? [...movs].sort((a, b) => a.date.localeCompare(b.date))[0].date
+          : todayISO;
+      const start = inv.appliedDate || firstMovDate;
+      if (start < earliestISO) earliestISO = start;
+    }
+
+    const dailySeries =
+      earliestISO < todayISO
+        ? await fetchBcbCdiDailySeries(earliestISO, todayISO)
+        : new Map<string, number>();
+
     let updatedCount = 0;
-    let totalAdded = 0;
+    let totalApplied = 0;
+    const usedSeries = dailySeries.size > 0;
 
     setData((prev) => {
       pushInvestmentsUndo(prev.investments ?? []);
       return {
-      ...prev,
-      investments: (prev.investments ?? []).map((inv) => {
-        if (targetId !== 'all' && inv.id !== targetId) return inv;
-        if (inv.assetClass !== 'renda_fixa' || !inv.cdiPercent || inv.cdiPercent <= 0) return inv;
+        ...prev,
+        investments: (prev.investments ?? []).map((inv) => {
+          if (targetId !== 'all' && inv.id !== targetId) return inv;
+          if (inv.assetClass !== 'renda_fixa' || !inv.cdiPercent || inv.cdiPercent <= 0) return inv;
 
-        const baseMovs = ensureBaselineMovements(inv);
-        const earliestMovDate =
-          baseMovs.length > 0
-            ? [...baseMovs].sort((a, b) => a.date.localeCompare(b.date))[0].date
-            : undefined;
-        const startDate = fromStart
-          ? inv.appliedDate || earliestMovDate
-          : inv.lastYieldCalcDate || inv.appliedDate || earliestMovDate;
-        if (!startDate || startDate >= todayISO) return inv;
+          const baseMovs = ensureBaselineMovements(inv);
+          const earliestMovDate =
+            baseMovs.length > 0
+              ? [...baseMovs].sort((a, b) => a.date.localeCompare(b.date))[0].date
+              : undefined;
+          const startDate = inv.appliedDate || earliestMovDate;
+          if (!startDate || startDate >= todayISO) return inv;
 
-        let workingMovs = baseMovs;
-        let basePrincipal = inv.quantity * inv.currentPrice;
-        if (fromStart) {
-          // Recalculate from scratch: strip previous yields and compute from net principal since startDate
-          workingMovs = baseMovs.filter((m) => m.type !== 'rendimento');
-          const baseCalc = recalculateAssetFromMovements(inv.quantity, workingMovs);
-          basePrincipal = inv.quantity * baseCalc.currentPrice;
-        }
-        if (basePrincipal <= 0) return inv;
+          // Skip if already calculated today and not forcing full recalculation
+          if (!fromStart && inv.lastYieldCalcDate === todayISO) return inv;
 
-        const res = computeCdiAccruedSince(basePrincipal, cdiAnnual, inv.cdiPercent, startDate);
-        if (res.accruedYield < 0.01) return inv;
+          const sim = computeDailyCdiYieldFromMovements(
+            baseMovs,
+            inv.cdiPercent,
+            dailySeries,
+            cdiAnnual,
+            { netOfIr, startDateOverride: startDate }
+          );
 
-        const yieldMov: InvestmentMovement = {
-          id: generateId('imov'),
-          type: 'rendimento',
-          amount: res.accruedYield,
-          date: todayISO,
-          note: `Rendimento CDI ${fromStart ? 'recalculado' : 'estimado'} (${inv.cdiPercent}% CDI · ${res.businessDays} dias úteis)`,
-        };
+          if (sim.appliedYield < 0.01) return inv;
 
-        const nextMovs = [...workingMovs, yieldMov];
-        const calc = recalculateAssetFromMovements(inv.quantity, nextMovs);
-        updatedCount += 1;
-        totalAdded += res.accruedYield;
+          // Replace previous yield entries with the freshly simulated day-by-day cumulative yield
+          const cashflowOnly = baseMovs.filter((m) => m.type !== 'rendimento');
+          const modeLabel = netOfIr ? `líquido c/ IR ${sim.irPct}%` : 'bruto';
+          const sourceLabel = sim.usedHistoricalSeries ? 'CDI real BCB' : 'CDI estimado';
 
-        return {
-          ...inv,
-          movements: nextMovs,
-          averagePrice: calc.averagePrice,
-          currentPrice: calc.currentPrice,
-          previousYield: calc.previousYield,
-          lastYieldCalcDate: todayISO,
-        };
-      }),
-    };
+          const yieldMov: InvestmentMovement = {
+            id: generateId('imov'),
+            type: 'rendimento',
+            amount: sim.appliedYield,
+            date: todayISO,
+            note: `Rendimento ${sourceLabel} (${inv.cdiPercent}% CDI · ${sim.businessDays}d úteis · ${modeLabel})`,
+          };
+
+          const nextMovs = [...cashflowOnly, yieldMov];
+          const calc = recalculateAssetFromMovements(inv.quantity, nextMovs);
+          updatedCount += 1;
+          totalApplied += sim.appliedYield;
+
+          return {
+            ...inv,
+            movements: nextMovs,
+            averagePrice: calc.averagePrice,
+            currentPrice: calc.currentPrice,
+            previousYield: calc.previousYield,
+            lastYieldCalcDate: todayISO,
+          };
+        }),
+      };
     });
 
     if (updatedCount > 0) {
       showToast(
-        `Rendimento CDI atualizado em ${updatedCount} ativo(s): +${totalAdded.toLocaleString('pt-BR', {
-          style: 'currency',
-          currency: 'BRL',
-        })}.`,
+        `${usedSeries ? 'CDI histórico real do BCB' : 'CDI estimado'} aplicado em ${updatedCount} ativo(s) (${
+          netOfIr ? 'líquido c/ IR' : 'bruto'
+        }): +${totalApplied.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}.`,
         true
       );
     } else {
-      showToast('Todos os ativos CDI já estão atualizados até hoje (ou sem data de aplicação anterior a hoje).');
+      showToast('Todos os ativos CDI já estão atualizados até hoje (ou sem data de início anterior a hoje).');
     }
-    return totalAdded;
+    return totalApplied;
+  };
+
+  const reconcileInvestmentBalance = (id: string, targetBankBalance: number) => {
+    const cleanTarget = Math.max(0, Math.round(targetBankBalance * 100) / 100);
+    const todayISO = new Date().toISOString().slice(0, 10);
+
+    setData((prev) => {
+      pushInvestmentsUndo(prev.investments ?? []);
+      return {
+        ...prev,
+        investments: (prev.investments ?? []).map((inv) => {
+          if (inv.id !== id) return inv;
+          const baseMovs = ensureBaselineMovements(inv);
+          const cashflowOnly = baseMovs.filter((m) => m.type !== 'rendimento');
+          const baseCalc = recalculateAssetFromMovements(inv.quantity, cashflowOnly);
+          const netPrincipal = Math.round(inv.quantity * baseCalc.currentPrice * 100) / 100;
+          const exactYield = Math.round((cleanTarget - netPrincipal) * 100) / 100;
+
+          const nextMovs = [...cashflowOnly];
+          if (exactYield > 0.009) {
+            nextMovs.push({
+              id: generateId('imov'),
+              type: 'rendimento',
+              amount: exactYield,
+              date: todayISO,
+              note: 'Rendimento sincronizado com o saldo do banco',
+            });
+          }
+
+          const calc = recalculateAssetFromMovements(inv.quantity, nextMovs);
+          const qty = inv.quantity > 0 ? inv.quantity : 1;
+          return {
+            ...inv,
+            movements: nextMovs,
+            averagePrice: calc.averagePrice,
+            currentPrice:
+              exactYield < 0
+                ? Math.round((cleanTarget / qty) * 100) / 100
+                : calc.currentPrice,
+            previousYield: Math.max(0, exactYield),
+            lastYieldCalcDate: todayISO,
+          };
+        }),
+      };
+    });
+
+    showToast(
+      `Saldo sincronizado com o banco para ${cleanTarget.toLocaleString('pt-BR', {
+        style: 'currency',
+        currency: 'BRL',
+      })}.`,
+      true
+    );
   };
 
   const importInvestmentsBatch = (incoming: Omit<InvestmentAsset, 'id'>[]): number => {
@@ -1375,6 +1472,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         deleteInvestmentMovement,
         updateInvestmentDetails,
         applyCdiYieldUntilToday,
+        reconcileInvestmentBalance,
         importInvestmentsBatch,
         redeemInvestment,
         deleteInvestment,

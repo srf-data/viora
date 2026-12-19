@@ -100,6 +100,7 @@ export const InvestmentsPage: React.FC = () => {
     addInvestmentMovement,
     deleteInvestmentMovement,
     applyCdiYieldUntilToday,
+    reconcileInvestmentBalance,
     importInvestmentsBatch,
     deleteInvestment,
     totalInvestmentsValue,
@@ -183,6 +184,18 @@ export const InvestmentsPage: React.FC = () => {
   const [selicAnnual, setSelicAnnual] = useState<number>(11.25);
   const [rateDate, setRateDate] = useState<string | null>(null);
   const [rateStatus, setRateStatus] = useState<'idle' | 'loading' | 'live' | 'fallback'>('idle');
+  const [netOfIr, setNetOfIr] = useState<boolean>(true);
+  const [cdiCalcLoading, setCdiCalcLoading] = useState<boolean>(false);
+  const [bankSyncInput, setBankSyncInput] = useState<string>('');
+
+  const handleRunCdiCalc = async (targetId: string | 'all', fromStart = false) => {
+    setCdiCalcLoading(true);
+    try {
+      await applyCdiYieldUntilToday(targetId, cdiAnnual, { fromStart, netOfIr });
+    } finally {
+      setCdiCalcLoading(false);
+    }
+  };
 
   const handleFetchBcb = async () => {
     setRateStatus('loading');
@@ -1102,15 +1115,44 @@ export const InvestmentsPage: React.FC = () => {
                   )}
                   Atualizar BCB
                 </button>
+                <div
+                  className="inline-flex p-0.5 rounded-xl border"
+                  style={{ backgroundColor: 'var(--bg-muted)', borderColor: 'var(--border-subtle)' }}
+                  title="Escolha se o cálculo CDI já desconta a tabela regressiva de IR (22,5% a 15%) ou mostra o valor bruto"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setNetOfIr(true)}
+                    className="px-2 py-1 rounded-lg text-[10.5px] font-medium cursor-pointer"
+                    style={{
+                      backgroundColor: netOfIr ? 'var(--bg-card)' : 'transparent',
+                      color: netOfIr ? 'var(--text-primary)' : 'var(--text-muted)',
+                    }}
+                  >
+                    Líquido (c/ IR)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setNetOfIr(false)}
+                    className="px-2 py-1 rounded-lg text-[10.5px] font-medium cursor-pointer"
+                    style={{
+                      backgroundColor: !netOfIr ? 'var(--bg-card)' : 'transparent',
+                      color: !netOfIr ? 'var(--text-primary)' : 'var(--text-muted)',
+                    }}
+                  >
+                    Bruto
+                  </button>
+                </div>
                 <button
                   type="button"
-                  onClick={() => applyCdiYieldUntilToday('all', cdiAnnual)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold text-white cursor-pointer hover:opacity-95 transition-opacity"
+                  onClick={() => handleRunCdiCalc('all', true)}
+                  disabled={cdiCalcLoading}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold text-white cursor-pointer hover:opacity-95 transition-opacity disabled:opacity-60"
                   style={{ backgroundColor: 'var(--accent-primary)' }}
-                  title="Calcula e soma automaticamente o rendimento CDI pelo tempo decorrido até hoje em todas as caixinhas e CDBs"
+                  title="Busca o CDI histórico diário real do Banco Central e calcula o rendimento dia a dia até hoje"
                 >
-                  <Sparkles size={13} />
-                  Calcular rendimentos até hoje
+                  {cdiCalcLoading ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />}
+                  Calcular rendimentos (BCB)
                 </button>
               </div>
             </div>
@@ -1174,21 +1216,20 @@ export const InvestmentsPage: React.FC = () => {
                               </span>
                               <button
                                 type="button"
-                                onClick={() => applyCdiYieldUntilToday(a.id, cdiAnnual)}
-                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold cursor-pointer hover:opacity-90 transition-opacity"
+                                onClick={() => handleRunCdiCalc(a.id, true)}
+                                disabled={cdiCalcLoading}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold cursor-pointer hover:opacity-90 transition-opacity disabled:opacity-60"
                                 style={{
                                   backgroundColor: 'var(--income-soft)',
                                   color: 'var(--income)',
                                 }}
                                 title={
                                   a.lastYieldCalcDate
-                                    ? `Último cálculo em ${formatDateBR(a.lastYieldCalcDate)}. Clique para atualizar até hoje.`
-                                    : a.appliedDate
-                                    ? `Calcular rendimento CDI acumulado desde ${formatDateBR(a.appliedDate)} até hoje`
-                                    : 'Calcular rendimento CDI acumulado até hoje'
+                                    ? `Último cálculo em ${formatDateBR(a.lastYieldCalcDate)}. Clique para recalcular com CDI real do BCB.`
+                                    : 'Calcular rendimento usando o CDI histórico diário real do Banco Central'
                                 }
                               >
-                                <Sparkles size={10} />
+                                {cdiCalcLoading ? <Loader2 size={10} className="animate-spin" /> : <Sparkles size={10} />}
                                 {a.lastYieldCalcDate === new Date().toISOString().slice(0, 10)
                                   ? 'Atualizado hoje'
                                   : 'Calcular rendimento'}
@@ -1266,7 +1307,13 @@ export const InvestmentsPage: React.FC = () => {
       )}
 
       {/* TAB: EXTRATO DE INVESTIMENTOS (TOTAL EDITÁVEL + MENSAL) */}
-      {activeTab === 'extrato' && <InvestmentStatementTab cdiAnnual={cdiAnnual} />}
+      {activeTab === 'extrato' && (
+        <InvestmentStatementTab
+          cdiAnnual={cdiAnnual}
+          netOfIr={netOfIr}
+          onChangeNetOfIr={setNetOfIr}
+        />
+      )}
 
       {/* TABS: TRADING & COSTS */}
       {activeTab === 'trade_acoes' && <StockTradesTab />}
@@ -1470,17 +1517,58 @@ export const InvestmentsPage: React.FC = () => {
                 {movType === 'rendimento' && movAsset.assetClass === 'renda_fixa' && movAsset.cdiPercent && (
                   <button
                     type="button"
-                    onClick={() => applyCdiYieldUntilToday(movAsset.id, cdiAnnual)}
-                    className="w-full py-2 rounded-xl text-xs font-semibold border flex items-center justify-center gap-1.5 cursor-pointer hover:opacity-95 transition-opacity"
+                    onClick={() => handleRunCdiCalc(movAsset.id, true)}
+                    disabled={cdiCalcLoading}
+                    className="w-full py-2 rounded-xl text-xs font-semibold border flex items-center justify-center gap-1.5 cursor-pointer hover:opacity-95 transition-opacity disabled:opacity-60"
                     style={{
                       backgroundColor: 'var(--income-soft)',
                       borderColor: 'var(--income)',
                       color: 'var(--income)',
                     }}
                   >
-                    <Sparkles size={13} />
-                    Calcular rendimento CDI automaticamente até hoje ({movAsset.cdiPercent}% CDI)
+                    {cdiCalcLoading ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />}
+                    Calcular CDI histórico real do BCB ({movAsset.cdiPercent}% CDI • {netOfIr ? 'líquido c/ IR' : 'bruto'})
                   </button>
+                )}
+
+                {movType === 'rendimento' && (
+                  <div
+                    className="p-3 rounded-xl border space-y-2"
+                    style={{ backgroundColor: 'var(--bg-muted)', borderColor: 'var(--border-subtle)' }}
+                  >
+                    <p className="text-[11px] font-semibold" style={{ color: 'var(--text-primary)' }}>
+                      Bater com o saldo do app do banco
+                    </p>
+                    <p className="text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+                      Digite o saldo exato que aparece hoje no seu banco (ex: Nubank) e o Viora ajusta o rendimento automaticamente até o centavo.
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={bankSyncInput}
+                        onChange={(e) => setBankSyncInput(e.target.value)}
+                        placeholder={`Saldo atual no banco (hoje: ${formatBRL(summary.currentBalance, false)})`}
+                        className="viora-input flex-1 px-2.5 py-1.5 text-xs tabular-nums"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const c = bankSyncInput.replace(/[R$\s]/g, '').trim();
+                          const val = c.includes(',') && c.includes('.')
+                            ? parseFloat(c.replace(/\./g, '').replace(',', '.')) || 0
+                            : parseFloat(c.replace(',', '.')) || 0;
+                          if (val > 0) {
+                            reconcileInvestmentBalance(movAsset.id, val);
+                            setBankSyncInput('');
+                          }
+                        }}
+                        className="px-3 py-1.5 rounded-xl text-xs font-semibold text-white cursor-pointer shrink-0"
+                        style={{ backgroundColor: 'var(--accent-primary)' }}
+                      >
+                        Sincronizar
+                      </button>
+                    </div>
+                  </div>
                 )}
               </form>
 
