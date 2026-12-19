@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   Calendar,
+  Link2,
   Plus,
   Sparkles,
   Target,
@@ -49,7 +50,7 @@ function simulateMonthsToTarget(
 const GOAL_COLORS = ['#8b5cf6', '#a78bfa', '#34d399', '#38bdf8', '#f472b6', '#fb923c'];
 
 export const GoalsPage: React.FC = () => {
-  const { goals, addGoal, deleteGoal, addGoalEntry, privacyMode } = useFinance();
+  const { goals, investments, addGoal, updateGoal, deleteGoal, addGoalEntry, privacyMode } = useFinance();
 
   const [showNewForm, setShowNewForm] = useState(false);
   const [selectedGoalId, setSelectedGoalId] = useState<string | null>(goals[0]?.id ?? null);
@@ -65,7 +66,7 @@ export const GoalsPage: React.FC = () => {
   const [gPriority, setGPriority] = useState<'alta' | 'media' | 'baixa'>('alta');
   const [gMonthly, setGMonthly] = useState('500');
   const [gReturn, setGReturn] = useState('10.5');
-  const [gLinked, setGLinked] = useState('');
+  const [gLinkedId, setGLinkedId] = useState('');
   const [gColor, setGColor] = useState(GOAL_COLORS[0]);
 
   // Simulator controls
@@ -119,15 +120,25 @@ export const GoalsPage: React.FC = () => {
     e.preventDefault();
     const target = parseFloat(gTarget.replace(',', '.')) || 0;
     if (!gName.trim() || target <= 0) return;
+    const linkedInv = gLinkedId ? investments.find((a) => a.id === gLinkedId) : undefined;
+    const initialCurrent = linkedInv
+      ? Math.round(linkedInv.quantity * linkedInv.currentPrice * 100) / 100
+      : parseFloat(gCurrent.replace(',', '.')) || 0;
+
     addGoal({
       name: gName.trim(),
       targetAmount: target,
-      currentAmount: parseFloat(gCurrent.replace(',', '.')) || 0,
+      currentAmount: initialCurrent,
       deadline: gDeadline,
       priority: gPriority,
       monthlyContribution: parseFloat(gMonthly.replace(',', '.')) || 0,
       expectedAnnualReturn: parseFloat(gReturn.replace(',', '.')) || 10,
-      linkedInvestment: gLinked.trim() || undefined,
+      linkedInvestmentId: linkedInv?.id,
+      linkedInvestment: linkedInv
+        ? linkedInv.broker
+          ? `${linkedInv.ticker} (${linkedInv.broker})`
+          : linkedInv.ticker
+        : undefined,
       color: gColor,
       icon: 'Target',
       entries: [],
@@ -135,7 +146,7 @@ export const GoalsPage: React.FC = () => {
     setGName('');
     setGTarget('');
     setGCurrent('0');
-    setGLinked('');
+    setGLinkedId('');
     setShowNewForm(false);
   };
 
@@ -226,9 +237,11 @@ export const GoalsPage: React.FC = () => {
             <input
               type="text"
               value={gCurrent}
+              disabled={Boolean(gLinkedId)}
               onChange={(e) => setGCurrent(e.target.value)}
-              placeholder="Já acumulado (R$)"
-              className="viora-input px-3 py-2 text-xs tabular-nums"
+              placeholder={gLinkedId ? 'Sincronizado com investimento' : 'Já acumulado (R$)'}
+              className="viora-input px-3 py-2 text-xs tabular-nums disabled:opacity-70"
+              title={gLinkedId ? 'Valor sincronizado automaticamente com o investimento vinculado' : undefined}
             />
             <VioraDatePicker
               clearable={false}
@@ -250,12 +263,28 @@ export const GoalsPage: React.FC = () => {
               placeholder="Rendimento anual (% a.a.)"
               className="viora-input px-3 py-2 text-xs tabular-nums"
             />
-            <input
-              type="text"
-              value={gLinked}
-              onChange={(e) => setGLinked(e.target.value)}
+            <VioraSelect
+              value={gLinkedId}
+              onChange={(invId) => {
+                setGLinkedId(invId);
+                const found = investments.find((a) => a.id === invId);
+                if (found) {
+                  const bal = Math.round(found.quantity * found.currentPrice * 100) / 100;
+                  setGCurrent(String(bal.toFixed(2)).replace('.', ','));
+                }
+              }}
               placeholder="Investimento vinculado (opcional)"
-              className="viora-input px-3 py-2 text-xs"
+              options={[
+                { value: '', label: 'Sem vínculo (manual)' },
+                ...investments.map((inv) => {
+                  const bal = inv.quantity * inv.currentPrice;
+                  return {
+                    value: inv.id,
+                    label: `${inv.ticker}${inv.broker ? ` · ${inv.broker}` : ''} (${formatBRL(bal, privacyMode)})`,
+                    colorDot: '#8b5cf6',
+                  };
+                }),
+              ]}
             />
             <VioraSelect
               value={gPriority}
@@ -344,9 +373,49 @@ export const GoalsPage: React.FC = () => {
                       <h3 className="text-sm font-semibold truncate">{goal.name}</h3>
                     </div>
                     {goal.linkedInvestment && (
-                      <p className="text-[11px] mt-0.5 truncate" style={{ color: 'var(--text-muted)' }}>
-                        Vínculo: {goal.linkedInvestment}
+                      <p className="text-[11px] mt-0.5 truncate flex items-center gap-1.5" style={{ color: 'var(--text-muted)' }}>
+                        <Link2 size={11} style={{ color: 'var(--accent-secondary)' }} className="shrink-0" />
+                        <span className="truncate">{goal.linkedInvestment}</span>
+                        {goal.linkedInvestmentId && (
+                          <span
+                            className="px-1.5 py-0.2 rounded text-[9.5px] font-semibold shrink-0"
+                            style={{ backgroundColor: 'var(--income-soft)', color: 'var(--income)' }}
+                          >
+                            Auto
+                          </span>
+                        )}
                       </p>
+                    )}
+                    {investments.length > 0 && (
+                      <div
+                        className="mt-1.5 max-w-[240px]"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <VioraSelect
+                          compact
+                          value={goal.linkedInvestmentId ?? ''}
+                          onChange={(invId) => {
+                            const inv = investments.find((a) => a.id === invId);
+                            updateGoal({
+                              ...goal,
+                              linkedInvestmentId: inv?.id,
+                              linkedInvestment: inv
+                                ? inv.broker
+                                  ? `${inv.ticker} (${inv.broker})`
+                                  : inv.ticker
+                                : undefined,
+                            });
+                          }}
+                          options={[
+                            { value: '', label: 'Sem vínculo (manual)' },
+                            ...investments.map((inv) => ({
+                              value: inv.id,
+                              label: `${inv.ticker}${inv.broker ? ` · ${inv.broker}` : ''}`,
+                              colorDot: '#8b5cf6',
+                            })),
+                          ]}
+                        />
+                      </div>
                     )}
                   </div>
 

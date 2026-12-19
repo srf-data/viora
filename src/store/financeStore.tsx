@@ -1481,6 +1481,22 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return list;
   };
 
+  // Auto-sync goals linked to a registered investment in real time
+  const syncedGoals = useMemo(() => {
+    const invs = data.investments ?? [];
+    return data.goals.map((g) => {
+      if (!g.linkedInvestmentId) return g;
+      const inv = invs.find((a) => a.id === g.linkedInvestmentId);
+      if (!inv) return g;
+      const liveBalance = Math.round(inv.quantity * inv.currentPrice * 100) / 100;
+      return {
+        ...g,
+        currentAmount: liveBalance,
+        linkedInvestment: inv.broker ? `${inv.ticker} (${inv.broker})` : inv.ticker,
+      };
+    });
+  }, [data.goals, data.investments]);
+
   return (
     <FinanceContext.Provider
       value={{
@@ -1496,7 +1512,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         cards: data.cards,
         categories: data.categories,
         transactions: data.transactions,
-        goals: data.goals,
+        goals: syncedGoals,
         addTransaction,
         addTransactionsBatch,
         updateTransaction,

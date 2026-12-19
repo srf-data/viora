@@ -96,6 +96,7 @@ export interface FinancialGoal {
   monthlyContribution: number;
   expectedAnnualReturn: number; // %
   linkedInvestment?: string;
+  linkedInvestmentId?: string;
   color: string;
   icon: string;
   entries?: GoalEntry[];
