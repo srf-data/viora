@@ -485,7 +485,7 @@ const VioraShell: React.FC = () => {
         </header>
 
         {/* Page Body */}
-        <main key={activeNav} className="flex-1 p-4 pb-24 lg:pb-6 sm:p-6 max-w-[1600px] w-full mx-auto">
+        <main key={activeNav} className="viora-page-enter flex-1 p-4 pb-24 lg:pb-6 sm:p-6 max-w-[1600px] w-full mx-auto">
           {cloudLoading ? (
             <DashboardSkeleton />
           ) : (
