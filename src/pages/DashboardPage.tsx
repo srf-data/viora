@@ -233,21 +233,26 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
   // Previsto x Realizado by expense categories (respects category filter)
   const budgetComparisonData = useMemo(() => {
     const expenseCats = categories.filter((c) => c.type === 'expense');
-    const targetCats =
-      filterCategoryId !== 'all'
-        ? expenseCats.filter((c) => c.id === filterCategoryId)
-        : expenseCats.filter((c) => (c.monthlyBudget ?? 0) > 0).slice(0, 6);
-
-    return targetCats.map((cat) => {
+    const allRows = expenseCats.map((cat) => {
       const realized = filteredTransactions
         .filter((t) => t.type === 'expense' && t.categoryId === cat.id)
         .reduce((s, t) => s + t.amount, 0);
       return {
+        id: cat.id,
         name: cat.name.length > 12 ? cat.name.slice(0, 12) + '…' : cat.name,
-        Previsto: cat.monthlyBudget ?? 0,
+        Previsto: Math.round((cat.monthlyBudget ?? 0) * 100) / 100,
         Realizado: Math.round(realized),
       };
     });
+
+    if (filterCategoryId !== 'all') {
+      return allRows.filter((r) => r.id === filterCategoryId);
+    }
+
+    return allRows
+      .filter((r) => r.Previsto > 0 || r.Realizado > 0)
+      .sort((a, b) => Math.max(b.Previsto, b.Realizado) - Math.max(a.Previsto, a.Realizado))
+      .slice(0, 6);
   }, [categories, filteredTransactions, filterCategoryId]);
 
   // Category Donut data

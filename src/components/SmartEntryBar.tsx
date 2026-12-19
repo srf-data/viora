@@ -23,7 +23,11 @@ import { VioraDatePicker } from './ui/VioraDatePicker';
 import { VioraSelect } from './ui/VioraSelect';
 import { PaymentMethod, SmartParsedItem, TransactionType } from '../types/finance';
 import { parseNaturalLanguageInput } from '../utils/nlpParser';
-import { ImportedRowPreview, parseStatementFile } from '../utils/statementImporter';
+import {
+  extractPersonalControlBudgets,
+  ImportedRowPreview,
+  parseStatementFile,
+} from '../utils/statementImporter';
 import { formatBRL, formatDateBR, generateId, getTodayISO, getYesterdayISO } from '../utils/formatters';
 
 interface SmartEntryBarProps {
@@ -45,6 +49,7 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
     addTransaction,
     addTransactionsBatch,
     addCategory,
+    updateCategoryBudget,
     savedPlaces,
     addSavedPlace,
     deleteSavedPlace,
@@ -138,6 +143,7 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
 
   // Import state
   const [importRows, setImportRows] = useState<Array<ImportedRowPreview & { categoryId?: string }>>([]);
+  const [importBudgets, setImportBudgets] = useState<Record<string, number> | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const [importAccountId, setImportAccountId] = useState(accounts[0]?.id ?? '');
   const [categorizingImport, setCategorizingImport] = useState(false);
@@ -413,11 +419,15 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
     if (!file) return;
     setImportError(null);
     try {
-      const rows = await parseStatementFile(file, transactions);
+      const [rows, budgets] = await Promise.all([
+        parseStatementFile(file, transactions),
+        extractPersonalControlBudgets(file),
+      ]);
       if (rows.length === 0) {
         setImportError('Nenhuma movimentação válida encontrada no arquivo. Verifique as colunas Data, Descrição e Valor.');
       }
       setImportRows(rows);
+      setImportBudgets(budgets);
     } catch {
       setImportError('Não foi possível ler este arquivo. Envie um extrato CSV, OFX ou Excel (.xlsx).');
     }
@@ -477,6 +487,12 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
         tags: ['importado'],
       }))
     );
+    if (importBudgets) {
+      for (const [catId, limit] of Object.entries(importBudgets)) {
+        updateCategoryBudget(catId, limit);
+      }
+      setImportBudgets(null);
+    }
     setImportRows([]);
     onClose?.();
   };

@@ -1,5 +1,18 @@
 import { Category } from '../types/finance';
 
+export const DEMO_CATEGORY_BUDGETS: Record<string, number> = {
+  cat_moradia: 1800,
+  cat_alimentacao: 1200,
+  cat_transporte: 450,
+  cat_educacao: 350,
+  cat_saude: 400,
+  cat_lazer: 400,
+  cat_vestuario: 350,
+  cat_outros: 500,
+  cat_pet: 200,
+  cat_diversos: 250,
+};
+
 export const DEFAULT_CATEGORIES: Category[] = [
   // Receitas (Fonte Ativa e Passiva - baseado em CONTROLE FINANCEIRO PESSOAL)
   {
@@ -45,7 +58,7 @@ export const DEFAULT_CATEGORIES: Category[] = [
     type: 'expense',
     color: '#8b5cf6',
     icon: 'Home',
-    monthlyBudget: 1800,
+    monthlyBudget: 0,
     subcategories: [
       'Aluguel / Prestação',
       'Condomínio',
@@ -69,7 +82,7 @@ export const DEFAULT_CATEGORIES: Category[] = [
     type: 'expense',
     color: '#a78bfa',
     icon: 'Utensils',
-    monthlyBudget: 1200,
+    monthlyBudget: 0,
     subcategories: ['Supermercado', 'Restaurante', 'Hortifruti / Feira-livre', 'Padaria', 'Delivery'],
   },
   {
@@ -78,7 +91,7 @@ export const DEFAULT_CATEGORIES: Category[] = [
     type: 'expense',
     color: '#6366f1',
     icon: 'Car',
-    monthlyBudget: 450,
+    monthlyBudget: 0,
     subcategories: [
       'Táxi / Uber / 99',
       'Combustível',
@@ -96,7 +109,7 @@ export const DEFAULT_CATEGORIES: Category[] = [
     type: 'expense',
     color: '#c084fc',
     icon: 'GraduationCap',
-    monthlyBudget: 350,
+    monthlyBudget: 0,
     subcategories: [
       'Mensalidade',
       'Curso',
@@ -113,7 +126,7 @@ export const DEFAULT_CATEGORIES: Category[] = [
     type: 'expense',
     color: '#f472b6',
     icon: 'HeartPulse',
-    monthlyBudget: 400,
+    monthlyBudget: 0,
     subcategories: [
       'Farmácia',
       'Plano de saúde',
@@ -128,7 +141,7 @@ export const DEFAULT_CATEGORIES: Category[] = [
     type: 'expense',
     color: '#38bdf8',
     icon: 'Sparkles',
-    monthlyBudget: 400,
+    monthlyBudget: 0,
     subcategories: [
       'Streamings',
       'Assinatura',
@@ -145,7 +158,7 @@ export const DEFAULT_CATEGORIES: Category[] = [
     type: 'expense',
     color: '#e879f9',
     icon: 'ShoppingBag',
-    monthlyBudget: 350,
+    monthlyBudget: 0,
     subcategories: ['Roupas', 'Calçados', 'Acessórios'],
   },
   {
@@ -154,7 +167,7 @@ export const DEFAULT_CATEGORIES: Category[] = [
     type: 'expense',
     color: '#fb923c',
     icon: 'Package',
-    monthlyBudget: 500,
+    monthlyBudget: 0,
     subcategories: [
       'Eletrodomésticos',
       'Eletrônicos',
@@ -172,7 +185,7 @@ export const DEFAULT_CATEGORIES: Category[] = [
     type: 'expense',
     color: '#2dd4bf',
     icon: 'PawPrint',
-    monthlyBudget: 200,
+    monthlyBudget: 0,
     subcategories: ['Ração', 'Pet shop', 'Veterinária'],
   },
   {
@@ -181,7 +194,7 @@ export const DEFAULT_CATEGORIES: Category[] = [
     type: 'expense',
     color: '#94a3b8',
     icon: 'MoreHorizontal',
-    monthlyBudget: 250,
+    monthlyBudget: 0,
     subcategories: [
       'Serviços esporádicos',
       'Demais gastos',

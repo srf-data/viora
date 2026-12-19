@@ -361,3 +361,70 @@ export async function parseStatementFile(
 
   return markDuplicatesWithCounts(rawRows, existingTransactions);
 }
+
+/**
+ * Extrai automaticamente os limites mensais (coluna PREVISTO do mês atual ou último mês preenchido)
+ * da aba "CONTROLE FINANCEIRO PESSOAL", caso o arquivo Excel possua esse formato.
+ */
+export async function extractPersonalControlBudgets(
+  file: File
+): Promise<Record<string, number> | null> {
+  if (!/\.xlsx?$/i.test(file.name)) return null;
+  try {
+    const buffer = await file.arrayBuffer();
+    const workbook = XLSX.read(buffer, { type: 'array', cellDates: true });
+    const sheetName = workbook.SheetNames.find(
+      (n) => normalizeTextKey(n) === 'controlefinanceiropessoal'
+    );
+    if (!sheetName) return null;
+
+    const ws = workbook.Sheets[sheetName];
+    const matrix = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, defval: '' });
+
+    let inExpenses = false;
+    let previstoCols: Array<{ col: number; month: number }> = [];
+    const targetMonth = new Date().getMonth() + 1;
+    const budgets: Record<string, number> = {};
+
+    for (let r = 0; r < matrix.length; r++) {
+      const row = matrix[r];
+      if (!Array.isArray(row) || row.length === 0) continue;
+      const labelRaw = String(row[0] || row[1] || '').trim();
+      const labelKey = normalizeTextKey(labelRaw);
+
+      if (labelKey.startsWith('resumodespesas')) break;
+      if (labelKey === 'despesas') {
+        inExpenses = true;
+        continue;
+      }
+      if (inExpenses && labelKey === 'origem') {
+        const monthRow = matrix[r - 1] ?? [];
+        previstoCols = [];
+        let lastMonth = 0;
+        for (let c = 0; c < Math.max(row.length, monthRow.length); c++) {
+          const mKey = normalizeTextKey(String(monthRow[c] ?? ''));
+          if (mKey === 'total' || mKey.startsWith('media')) break;
+          if (PT_MONTH_INDEX[mKey]) lastMonth = PT_MONTH_INDEX[mKey];
+          const subKey = normalizeTextKey(String(row[c] ?? ''));
+          if (subKey === 'previsto' && lastMonth > 0) {
+            previstoCols.push({ col: c, month: lastMonth });
+          }
+        }
+        continue;
+      }
+
+      if (inExpenses && previstoCols.length > 0 && EXCEL_EXPENSE_CATEGORY_HEADERS[labelKey]) {
+        const catId = EXCEL_EXPENSE_CATEGORY_HEADERS[labelKey];
+        const exactCol =
+          previstoCols.find((p) => p.month === targetMonth) ??
+          previstoCols[previstoCols.length - 1];
+        const val = exactCol ? Math.max(0, parseNumericValue(row[exactCol.col])) : 0;
+        budgets[catId] = Math.round(val * 100) / 100;
+      }
+    }
+
+    return Object.keys(budgets).length > 0 ? budgets : null;
+  } catch {
+    return null;
+  }
+}

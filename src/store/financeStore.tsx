@@ -15,7 +15,7 @@ import {
   ThemeMode,
   Transaction,
 } from '../types/finance';
-import { DEFAULT_CATEGORIES } from '../data/excelCategories';
+import { DEFAULT_CATEGORIES, DEMO_CATEGORY_BUDGETS } from '../data/excelCategories';
 import {
   buildDemoTransactions,
   DEMO_ACCOUNTS,
@@ -218,7 +218,11 @@ function createDemoUserData(): PersistedUserData {
   return {
     accounts: DEMO_ACCOUNTS,
     cards: DEMO_CARDS,
-    categories: DEFAULT_CATEGORIES,
+    categories: DEFAULT_CATEGORIES.map((c) =>
+      DEMO_CATEGORY_BUDGETS[c.id] !== undefined
+        ? { ...c, monthlyBudget: DEMO_CATEGORY_BUDGETS[c.id] }
+        : c
+    ),
     transactions: buildDemoTransactions(),
     goals: DEMO_GOALS,
     investments: DEMO_INVESTMENTS,
