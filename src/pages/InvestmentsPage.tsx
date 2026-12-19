@@ -1,13 +1,19 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowDownLeft,
+  ArrowUpRight,
+  Download,
   Info,
   Layers,
   Loader2,
   Plus,
   RefreshCw,
+  Sparkles,
   Trash2,
   TrendingUp,
+  Upload,
   Wallet,
+  X,
 } from 'lucide-react';
 import {
   Bar,
@@ -25,8 +31,14 @@ import {
 import { useFinance } from '../store/financeStore';
 import { VioraDatePicker } from '../components/ui/VioraDatePicker';
 import { VioraSelect } from '../components/ui/VioraSelect';
-import { AssetClass } from '../types/finance';
+import { AssetClass, InvestmentMovementType } from '../types/finance';
 import { formatBRL, formatCompactBRL, formatDateBR } from '../utils/formatters';
+import {
+  ensureBaselineMovements,
+  exportInvestmentsToExcel,
+  getInvestmentSummary,
+  importInvestmentsFromExcel,
+} from '../utils/investmentExcel';
 import {
   BANK_CAIXINHA_PRESETS,
   computeCdiAccruedSince,
@@ -81,8 +93,9 @@ export const InvestmentsPage: React.FC = () => {
     investments,
     addInvestment,
     updateInvestmentPrice,
-    addInvestmentYield,
-    redeemInvestment,
+    addInvestmentMovement,
+    deleteInvestmentMovement,
+    importInvestmentsBatch,
     deleteInvestment,
     totalInvestmentsValue,
     totalNetWorth,
@@ -113,28 +126,48 @@ export const InvestmentsPage: React.FC = () => {
   const [fTotalBalance, setFTotalBalance] = useState('');
   const [fYieldPortion, setFYieldPortion] = useState('');
 
-  // Inline "+ Rendimento" state for existing assets
-  const [yieldTargetId, setYieldTargetId] = useState<string | null>(null);
-  const [yieldInputVal, setYieldInputVal] = useState('');
+  // Movements modal state (Entradas, Saídas, Rendimentos)
+  const [movAssetId, setMovAssetId] = useState<string | null>(null);
+  const [movType, setMovType] = useState<InvestmentMovementType>('aporte');
+  const [movAmount, setMovAmount] = useState('');
+  const [movDate, setMovDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [movNote, setMovNote] = useState('');
+  const [movSyncAccount, setMovSyncAccount] = useState(false);
+  const [movAccountId, setMovAccountId] = useState(accounts[0]?.id ?? '');
 
-  // Redeem modal state
-  const [redeemAssetId, setRedeemAssetId] = useState<string | null>(null);
-  const [redeemAmount, setRedeemAmount] = useState('');
-  const [redeemAccountId, setRedeemAccountId] = useState(accounts[0]?.id ?? '');
+  // Excel import ref & feedback
+  const excelInputRef = useRef<HTMLInputElement>(null);
+  const [excelError, setExcelError] = useState<string | null>(null);
 
-  const redeemAsset = useMemo(
-    () => investments.find((a) => a.id === redeemAssetId) ?? null,
-    [investments, redeemAssetId]
+  const movAsset = useMemo(
+    () => investments.find((a) => a.id === movAssetId) ?? null,
+    [investments, movAssetId]
   );
 
   useEffect(() => {
-    if (!redeemAssetId) return;
+    if (!movAssetId) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setRedeemAssetId(null);
+      if (e.key === 'Escape') setMovAssetId(null);
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [redeemAssetId]);
+  }, [movAssetId]);
+
+  const handleImportInvestmentsExcel = async (file: File) => {
+    setExcelError(null);
+    try {
+      const parsed = await importInvestmentsFromExcel(file);
+      if (parsed.length === 0) {
+        setExcelError(
+          'Nenhum investimento encontrado na planilha. Use uma planilha exportada do Viora ou com colunas Ativo, Entradas/Saídas/Rendimentos (ou Tipo e Valor).'
+        );
+        return;
+      }
+      importInvestmentsBatch(parsed);
+    } catch {
+      setExcelError('Não foi possível ler este arquivo Excel. Verifique se é um .xlsx ou .csv válido.');
+    }
+  };
 
   // Official BCB CDI & Selic state (fetched live from api.bcb.gov.br when available)
   const [cdiAnnual, setCdiAnnual] = useState<number>(11.15);
@@ -308,15 +341,75 @@ export const InvestmentsPage: React.FC = () => {
         </div>
 
         {(activeTab === 'consolidado' || isAssetClassTab(activeTab)) && (
-          <button
-            onClick={handleOpenAdd}
-            className="px-4 py-2 rounded-xl text-xs font-semibold text-white flex items-center gap-1.5 cursor-pointer"
-            style={{ backgroundColor: 'var(--accent-primary)' }}
-          >
-            <Plus size={15} /> Adicionar Ativo
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              ref={excelInputRef}
+              type="file"
+              accept=".xlsx,.xls,.csv"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) handleImportInvestmentsExcel(f);
+                e.target.value = '';
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => excelInputRef.current?.click()}
+              className="px-3 py-2 rounded-xl text-xs font-medium border flex items-center gap-1.5 cursor-pointer hover:border-[var(--accent-primary)] transition-colors"
+              style={{
+                backgroundColor: 'var(--bg-card)',
+                borderColor: 'var(--border-subtle)',
+                color: 'var(--text-secondary)',
+              }}
+              title="Importar planilha Excel com entradas, saídas e rendimentos"
+            >
+              <Upload size={14} /> Importar Excel
+            </button>
+            <button
+              type="button"
+              onClick={() => exportInvestmentsToExcel(investments)}
+              disabled={investments.length === 0}
+              className="px-3 py-2 rounded-xl text-xs font-medium border flex items-center gap-1.5 cursor-pointer hover:border-[var(--accent-primary)] transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
+              style={{
+                backgroundColor: 'var(--bg-card)',
+                borderColor: 'var(--border-subtle)',
+                color: 'var(--text-secondary)',
+              }}
+              title="Exportar carteira e histórico de entradas, saídas e rendimentos (.xlsx)"
+            >
+              <Download size={14} /> Exportar Excel
+            </button>
+            <button
+              onClick={handleOpenAdd}
+              className="px-4 py-2 rounded-xl text-xs font-semibold text-white flex items-center gap-1.5 cursor-pointer"
+              style={{ backgroundColor: 'var(--accent-primary)' }}
+            >
+              <Plus size={15} /> Adicionar Ativo
+            </button>
+          </div>
         )}
       </div>
+
+      {excelError && (
+        <div
+          className="px-4 py-2.5 rounded-xl border text-xs flex items-center justify-between gap-2"
+          style={{
+            backgroundColor: 'var(--expense-soft)',
+            borderColor: 'var(--expense)',
+            color: 'var(--expense)',
+          }}
+        >
+          <span>{excelError}</span>
+          <button
+            type="button"
+            onClick={() => setExcelError(null)}
+            className="p-0.5 rounded hover:opacity-80 cursor-pointer"
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
 
       {/* Sub-navigation Pills (keeps sidebar clean!) */}
       <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
@@ -1005,81 +1098,36 @@ export const InvestmentsPage: React.FC = () => {
                           </div>
                         </td>
                         <td className="py-3 pl-2 text-right whitespace-nowrap">
-                          {yieldTargetId === a.id ? (
-                            <div className="inline-flex items-center gap-1">
-                              <input
-                                type="text"
-                                autoFocus
-                                value={yieldInputVal}
-                                onChange={(e) => setYieldInputVal(e.target.value)}
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Enter') {
-                                    const val = parseFloat(yieldInputVal.replace(',', '.')) || 0;
-                                    if (val !== 0) addInvestmentYield(a.id, val);
-                                    setYieldInputVal('');
-                                    setYieldTargetId(null);
-                                  }
-                                }}
-                                placeholder="+R$"
-                                className="viora-input w-16 px-1.5 py-0.5 text-[11px] tabular-nums"
-                              />
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const val = parseFloat(yieldInputVal.replace(',', '.')) || 0;
-                                  if (val !== 0) addInvestmentYield(a.id, val);
-                                  setYieldInputVal('');
-                                  setYieldTargetId(null);
-                                }}
-                                className="px-2 py-0.5 rounded text-[10px] font-semibold text-white cursor-pointer"
-                                style={{ backgroundColor: 'var(--accent-primary)' }}
-                              >
-                                OK
-                              </button>
-                            </div>
-                          ) : (
-                            <div className="inline-flex items-center gap-1">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setYieldTargetId(a.id);
-                                  setYieldInputVal('');
-                                }}
-                                className="px-2 py-1 rounded-lg text-[10px] font-medium cursor-pointer hover:opacity-90"
-                                style={{
-                                  backgroundColor: 'var(--income-soft)',
-                                  color: 'var(--income)',
-                                }}
-                                title="Somar rendimento recebido neste ativo"
-                              >
-                                + Rend.
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setRedeemAssetId(a.id);
-                                  setRedeemAmount(String(Math.round(totalNow * 100) / 100));
-                                  setRedeemAccountId(accounts[0]?.id ?? '');
-                                }}
-                                className="px-2 py-1 rounded-lg text-[10px] font-medium cursor-pointer hover:opacity-90"
-                                style={{
-                                  backgroundColor: 'var(--accent-soft)',
-                                  color: 'var(--accent-secondary)',
-                                }}
-                                title="Resgatar valor e lançar automaticamente na conta bancária"
-                              >
-                                Resgatar
-                              </button>
-                              <button
-                                onClick={() => deleteInvestment(a.id)}
-                                className="p-1 rounded hover:bg-[var(--bg-muted)] cursor-pointer"
-                                style={{ color: 'var(--text-muted)' }}
-                                title="Excluir cadastro (sem lançar resgate)"
-                              >
-                                <Trash2 size={13} />
-                              </button>
-                            </div>
-                          )}
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setMovAssetId(a.id);
+                                setMovType('aporte');
+                                setMovAmount('');
+                                setMovDate(new Date().toISOString().slice(0, 10));
+                                setMovNote('');
+                                setMovSyncAccount(false);
+                                setMovAccountId(accounts[0]?.id ?? '');
+                              }}
+                              className="px-2.5 py-1 rounded-lg text-[10.5px] font-semibold cursor-pointer hover:opacity-90 transition-opacity"
+                              style={{
+                                backgroundColor: 'var(--accent-soft)',
+                                color: 'var(--accent-secondary)',
+                              }}
+                              title="Lançar entradas, saídas ou rendimentos e ver histórico"
+                            >
+                              Movimentar
+                            </button>
+                            <button
+                              onClick={() => deleteInvestment(a.id)}
+                              className="p-1 rounded hover:bg-[var(--bg-muted)] cursor-pointer"
+                              style={{ color: 'var(--text-muted)' }}
+                              title="Excluir cadastro"
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -1096,86 +1144,274 @@ export const InvestmentsPage: React.FC = () => {
       {activeTab === 'trade_opcoes' && <OptionTradesTab />}
       {activeTab === 'custos' && <OperationalCostsTab />}
 
-      {/* Redeem Modal */}
-      {redeemAsset && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
-          onClick={() => setRedeemAssetId(null)}
-        >
-          <div
-            className="w-full max-w-md viora-card p-6 space-y-4 animate-fade-up"
-            style={{ boxShadow: 'var(--shadow-modal)' }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div>
-              <h3 className="font-display text-base font-bold">Resgatar Investimento</h3>
-              <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
-                {redeemAsset.ticker} • Disponível:{' '}
-                <strong>{formatBRL(redeemAsset.quantity * redeemAsset.currentPrice, privacyMode)}</strong>
-              </p>
-            </div>
+      {/* Investment Movements Modal (Entradas, Saídas e Rendimentos) */}
+      {movAsset && (() => {
+        const summary = getInvestmentSummary(movAsset);
+        const history = [...ensureBaselineMovements(movAsset)].sort((a, b) =>
+          b.date.localeCompare(a.date)
+        );
 
-            <div className="space-y-3 text-xs">
-              <div className="space-y-1">
-                <label className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
-                  Valor do resgate (R$)
-                </label>
+        const handleSaveMovement = (e: React.FormEvent) => {
+          e.preventDefault();
+          const cleaned = movAmount.replace(/[R$\s]/g, '').replace(/\./g, '').replace(',', '.');
+          const val = parseFloat(cleaned) || parseFloat(movAmount.replace(',', '.')) || 0;
+          if (val <= 0) return;
+
+          addInvestmentMovement(
+            movAsset.id,
+            {
+              type: movType,
+              amount: val,
+              date: movDate || new Date().toISOString().slice(0, 10),
+              note: movNote.trim() || undefined,
+            },
+            movSyncAccount && movType !== 'rendimento'
+              ? { syncAccountId: movAccountId || accounts[0]?.id }
+              : undefined
+          );
+          setMovAmount('');
+          setMovNote('');
+        };
+
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
+            onClick={() => setMovAssetId(null)}
+          >
+            <div
+              className="w-full max-w-lg max-h-[90vh] overflow-y-auto viora-card p-5 sm:p-6 space-y-4 animate-fade-up"
+              style={{ boxShadow: 'var(--shadow-modal)' }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Header */}
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h3 className="font-display text-base font-bold">{movAsset.ticker}</h3>
+                  <p className="text-[11px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                    {movAsset.sector || CLASS_META[movAsset.assetClass].label}
+                    {movAsset.broker ? ` • ${movAsset.broker}` : ''}
+                    {movAsset.cdiPercent ? ` • ${movAsset.cdiPercent}% CDI` : ''}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMovAssetId(null)}
+                  className="p-1.5 rounded-lg hover:bg-[var(--bg-muted)] cursor-pointer"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              {/* Auto-calculated Summary Strip */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <div className="p-2.5 rounded-xl border" style={{ backgroundColor: 'var(--bg-muted)', borderColor: 'var(--border-subtle)' }}>
+                  <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>Entradas</p>
+                  <p className="text-xs font-bold tabular-nums mt-0.5" style={{ color: 'var(--accent-secondary)' }}>
+                    {formatBRL(summary.totalIn, privacyMode)}
+                  </p>
+                </div>
+                <div className="p-2.5 rounded-xl border" style={{ backgroundColor: 'var(--bg-muted)', borderColor: 'var(--border-subtle)' }}>
+                  <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>Saídas</p>
+                  <p className="text-xs font-bold tabular-nums mt-0.5" style={{ color: 'var(--expense)' }}>
+                    {formatBRL(summary.totalOut, privacyMode)}
+                  </p>
+                </div>
+                <div className="p-2.5 rounded-xl border" style={{ backgroundColor: 'var(--bg-muted)', borderColor: 'var(--border-subtle)' }}>
+                  <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>Rendimentos</p>
+                  <p className="text-xs font-bold tabular-nums mt-0.5" style={{ color: 'var(--income)' }}>
+                    +{formatBRL(summary.totalYield, privacyMode)}
+                  </p>
+                </div>
+                <div className="p-2.5 rounded-xl border" style={{ backgroundColor: 'var(--accent-soft)', borderColor: 'var(--accent-primary)' }}>
+                  <p className="text-[10px] font-medium" style={{ color: 'var(--accent-secondary)' }}>Saldo Final</p>
+                  <p className="text-xs font-bold tabular-nums mt-0.5">
+                    {formatBRL(summary.currentBalance, privacyMode)}
+                  </p>
+                </div>
+              </div>
+
+              {/* Add Movement Form */}
+              <form onSubmit={handleSaveMovement} className="space-y-3 pt-1">
+                <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl" style={{ backgroundColor: 'var(--bg-muted)' }}>
+                  {(
+                    [
+                      { id: 'aporte', label: 'Entrada', icon: ArrowDownLeft },
+                      { id: 'resgate', label: 'Saída', icon: ArrowUpRight },
+                      { id: 'rendimento', label: 'Rendimento', icon: Sparkles },
+                    ] as const
+                  ).map((tab) => {
+                    const Icon = tab.icon;
+                    const active = movType === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => {
+                          setMovType(tab.id);
+                          setMovSyncAccount(tab.id === 'resgate');
+                        }}
+                        className="py-1.5 px-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+                        style={{
+                          backgroundColor: active ? 'var(--bg-card)' : 'transparent',
+                          color: active ? 'var(--text-primary)' : 'var(--text-muted)',
+                        }}
+                      >
+                        <Icon size={13} />
+                        {tab.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                      Valor (R$)
+                    </label>
+                    <input
+                      required
+                      type="text"
+                      value={movAmount}
+                      onChange={(e) => setMovAmount(e.target.value)}
+                      placeholder="Ex: 500,00"
+                      className="viora-input w-full px-3 py-2 text-xs tabular-nums"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                      Data
+                    </label>
+                    <VioraDatePicker value={movDate} onChange={setMovDate} />
+                  </div>
+                </div>
+
                 <input
                   type="text"
-                  value={redeemAmount}
-                  onChange={(e) => setRedeemAmount(e.target.value)}
-                  className="viora-input w-full px-3 py-2 text-sm tabular-nums"
+                  value={movNote}
+                  onChange={(e) => setMovNote(e.target.value)}
+                  placeholder="Observação opcional (ex: Aporte mensal, Rendimento de Dezembro...)"
+                  className="viora-input w-full px-3 py-2 text-xs"
                 />
+
+                {movType !== 'rendimento' && accounts.length > 0 && (
+                  <div
+                    className="p-2.5 rounded-xl border space-y-2"
+                    style={{ backgroundColor: 'var(--bg-muted)', borderColor: 'var(--border-subtle)' }}
+                  >
+                    <label className="flex items-center gap-2 text-[11px] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={movSyncAccount}
+                        onChange={(e) => setMovSyncAccount(e.target.checked)}
+                        className="accent-[var(--accent-primary)]"
+                      />
+                      <span style={{ color: 'var(--text-secondary)' }}>
+                        {movType === 'resgate'
+                          ? 'Creditar na conta bancária (lançar em Movimentações)'
+                          : 'Registrar transferência na conta bancária'}
+                      </span>
+                    </label>
+                    {movSyncAccount && (
+                      <VioraSelect
+                        value={movAccountId}
+                        onChange={setMovAccountId}
+                        options={accounts.map((acc) => ({
+                          value: acc.id,
+                          label: acc.name,
+                          colorDot: acc.color,
+                        }))}
+                      />
+                    )}
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  className="w-full py-2.5 rounded-xl text-xs font-semibold text-white cursor-pointer hover:opacity-95 transition-opacity"
+                  style={{ backgroundColor: 'var(--accent-primary)' }}
+                >
+                  {movType === 'aporte'
+                    ? 'Registrar Entrada e Recalcular Saldo'
+                    : movType === 'resgate'
+                    ? 'Registrar Saída e Recalcular Saldo'
+                    : 'Registrar Rendimento e Recalcular Saldo'}
+                </button>
+              </form>
+
+              {/* Movement History */}
+              <div className="space-y-2 pt-2 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
+                <div className="flex items-center justify-between">
+                  <h4 className="text-xs font-semibold">
+                    Histórico ({history.length})
+                  </h4>
+                  <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                    Saldo recalculado automaticamente
+                  </span>
+                </div>
+
+                {history.length === 0 ? (
+                  <p className="text-[11px] text-center py-4" style={{ color: 'var(--text-muted)' }}>
+                    Nenhuma movimentação registrada ainda.
+                  </p>
+                ) : (
+                  <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
+                    {history.map((m) => {
+                      const badgeStyle =
+                        m.type === 'aporte'
+                          ? { bg: 'var(--accent-soft)', color: 'var(--accent-secondary)', label: 'Entrada', prefix: '+' }
+                          : m.type === 'resgate'
+                          ? { bg: 'var(--expense-soft)', color: 'var(--expense)', label: 'Saída', prefix: '−' }
+                          : { bg: 'var(--income-soft)', color: 'var(--income)', label: 'Rendimento', prefix: '+' };
+                      return (
+                        <div
+                          key={m.id}
+                          className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-xs"
+                          style={{ backgroundColor: 'var(--bg-muted)', borderColor: 'var(--border-subtle)' }}
+                        >
+                          <div className="min-w-0 flex items-center gap-2">
+                            <span
+                              className="px-1.5 py-0.5 rounded text-[10px] font-semibold shrink-0"
+                              style={{ backgroundColor: badgeStyle.bg, color: badgeStyle.color }}
+                            >
+                              {badgeStyle.label}
+                            </span>
+                            <div className="min-w-0">
+                              <p className="text-[11px] truncate" style={{ color: 'var(--text-primary)' }}>
+                                {m.note || badgeStyle.label}
+                              </p>
+                              <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                                {formatDateBR(m.date)}
+                              </p>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="font-semibold tabular-nums" style={{ color: badgeStyle.color }}>
+                              {badgeStyle.prefix}
+                              {formatBRL(m.amount, privacyMode)}
+                            </span>
+                            {movAsset.movements && movAsset.movements.some((orig) => orig.id === m.id) && (
+                              <button
+                                type="button"
+                                onClick={() => deleteInvestmentMovement(movAsset.id, m.id)}
+                                className="p-1 rounded hover:bg-[var(--bg-card)] cursor-pointer"
+                                style={{ color: 'var(--text-muted)' }}
+                                title="Remover movimentação e recalcular saldo"
+                              >
+                                <Trash2 size={12} />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
-
-              <div className="space-y-1">
-                <label className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
-                  Conta bancária de destino
-                </label>
-                <VioraSelect
-                  value={redeemAccountId}
-                  onChange={setRedeemAccountId}
-                  options={accounts.map((acc) => ({
-                    value: acc.id,
-                    label: acc.name,
-                    colorDot: acc.color,
-                  }))}
-                />
-              </div>
-
-              <p className="text-[11px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
-                O valor será abatido da carteira e lançado automaticamente em{' '}
-                <strong>Movimentações</strong> (Receita Ativa → Resgate de Investimentos) creditando a conta escolhida.
-              </p>
-            </div>
-
-            <div className="flex justify-end gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => setRedeemAssetId(null)}
-                className="px-3.5 py-2 rounded-xl text-xs cursor-pointer"
-                style={{ color: 'var(--text-secondary)' }}
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const val = parseFloat(redeemAmount.replace(',', '.')) || 0;
-                  if (val > 0) {
-                    redeemInvestment(redeemAsset.id, val, redeemAccountId);
-                    setRedeemAssetId(null);
-                  }
-                }}
-                className="px-4 py-2 rounded-xl text-xs font-semibold text-white cursor-pointer"
-                style={{ backgroundColor: 'var(--accent-primary)' }}
-              >
-                Confirmar Resgate
-              </button>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 };

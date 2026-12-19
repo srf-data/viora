@@ -6,6 +6,7 @@ import {
   FinancialGoal,
   GoalEntry,
   InvestmentAsset,
+  InvestmentMovement,
   NavSection,
   OperationalCostState,
   OptionTrade,
@@ -25,6 +26,10 @@ import {
   DEMO_STOCK_TRADES,
 } from '../data/seedData';
 import { addMonthsISO, generateId } from '../utils/formatters';
+import {
+  ensureBaselineMovements,
+  recalculateAssetFromMovements,
+} from '../utils/investmentExcel';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { useAuth } from './authStore';
 
@@ -101,6 +106,13 @@ interface FinanceContextValue {
   addInvestment: (asset: Omit<InvestmentAsset, 'id'>) => void;
   updateInvestmentPrice: (id: string, currentPrice: number) => void;
   addInvestmentYield: (id: string, yieldAmount: number) => void;
+  addInvestmentMovement: (
+    id: string,
+    movement: Omit<InvestmentMovement, 'id'>,
+    options?: { syncAccountId?: string }
+  ) => void;
+  deleteInvestmentMovement: (id: string, movementId: string) => void;
+  importInvestmentsBatch: (assets: Omit<InvestmentAsset, 'id'>[]) => number;
   redeemInvestment: (id: string, redeemAmount: number, targetAccountId: string) => void;
   deleteInvestment: (id: string) => void;
 
@@ -591,9 +603,18 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const addInvestment = (asset: Omit<InvestmentAsset, 'id'>) => {
+    const newId = generateId('inv');
+    const seededMovements =
+      asset.movements && asset.movements.length > 0
+        ? asset.movements
+        : ensureBaselineMovements({ ...asset, id: newId });
+
     setData((prev) => ({
       ...prev,
-      investments: [{ ...asset, id: generateId('inv') }, ...(prev.investments ?? [])],
+      investments: [
+        { ...asset, id: newId, movements: seededMovements },
+        ...(prev.investments ?? []),
+      ],
     }));
     showToast(`Ativo ${asset.ticker} adicionado à carteira.`);
   };
@@ -609,19 +630,139 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const addInvestmentYield = (id: string, yieldAmount: number) => {
     if (!yieldAmount) return;
+    addInvestmentMovement(id, {
+      type: 'rendimento',
+      amount: Math.abs(yieldAmount),
+      date: new Date().toISOString().slice(0, 10),
+      note: 'Rendimento lançado',
+    });
+  };
+
+  const addInvestmentMovement = (
+    id: string,
+    movement: Omit<InvestmentMovement, 'id'>,
+    options?: { syncAccountId?: string }
+  ) => {
+    const asset = (data.investments ?? []).find((a) => a.id === id);
+    if (!asset || movement.amount <= 0) return;
+
+    const cleanAmount = Math.round(Math.abs(movement.amount) * 100) / 100;
+    const newMov: InvestmentMovement = {
+      ...movement,
+      amount: cleanAmount,
+      id: generateId('imov'),
+    };
+
+    const syncAccId = options?.syncAccountId;
+    let linkedTx: Transaction | null = null;
+    if (syncAccId && movement.type === 'resgate') {
+      linkedTx = {
+        id: generateId('tx'),
+        description: `Resgate — ${asset.ticker}`,
+        amount: cleanAmount,
+        type: 'income',
+        categoryId: 'cat_rec_ativa',
+        subcategory: 'Resgate de Investimentos',
+        date: movement.date,
+        status: 'completed',
+        paymentMethod: 'transfer',
+        accountId: syncAccId,
+        tags: ['resgate', 'investimento'],
+        notes: movement.note || `Saída de ${asset.ticker}`,
+        createdAt: new Date().toISOString(),
+      };
+    } else if (syncAccId && movement.type === 'aporte') {
+      linkedTx = {
+        id: generateId('tx'),
+        description: `Aporte — ${asset.ticker}`,
+        amount: cleanAmount,
+        type: 'transfer',
+        categoryId: 'cat_outros',
+        subcategory: 'Aplicação em Investimento',
+        date: movement.date,
+        status: 'completed',
+        paymentMethod: 'transfer',
+        accountId: syncAccId,
+        tags: ['aporte', 'investimento'],
+        notes: movement.note || `Entrada em ${asset.ticker}`,
+        createdAt: new Date().toISOString(),
+      };
+    }
+
+    setData((prev) => {
+      if (linkedTx) pushUndo(prev.transactions);
+      return {
+        ...prev,
+        investments: (prev.investments ?? []).map((inv) => {
+          if (inv.id !== id) return inv;
+          const baseMovs = ensureBaselineMovements(inv);
+          const nextMovs = [...baseMovs, newMov];
+          const calc = recalculateAssetFromMovements(inv.quantity, nextMovs);
+          return {
+            ...inv,
+            movements: nextMovs,
+            averagePrice: calc.averagePrice,
+            currentPrice: calc.currentPrice,
+            previousYield: calc.previousYield,
+          };
+        }),
+        transactions: linkedTx ? [linkedTx, ...prev.transactions] : prev.transactions,
+      };
+    });
+
+    const label =
+      movement.type === 'aporte'
+        ? 'Entrada (aporte)'
+        : movement.type === 'resgate'
+        ? 'Saída (resgate)'
+        : 'Rendimento';
+    showToast(`${label} registrado e saldo final recalculado.`, Boolean(linkedTx));
+  };
+
+  const deleteInvestmentMovement = (id: string, movementId: string) => {
     setData((prev) => ({
       ...prev,
       investments: (prev.investments ?? []).map((inv) => {
         if (inv.id !== id) return inv;
-        const unitDelta = inv.quantity > 0 ? yieldAmount / inv.quantity : yieldAmount;
+        const nextMovs = (inv.movements ?? []).filter((m) => m.id !== movementId);
+        const calc = recalculateAssetFromMovements(inv.quantity, nextMovs);
         return {
           ...inv,
-          currentPrice: Math.max(0, Math.round((inv.currentPrice + unitDelta) * 100) / 100),
-          previousYield: Math.round(((inv.previousYield ?? 0) + yieldAmount) * 100) / 100,
+          movements: nextMovs,
+          averagePrice: calc.averagePrice,
+          currentPrice: calc.currentPrice,
+          previousYield: calc.previousYield,
         };
       }),
     }));
-    showToast('Rendimento adicionado ao ativo.');
+    showToast('Movimentação removida e saldo recalculado.');
+  };
+
+  const importInvestmentsBatch = (incoming: Omit<InvestmentAsset, 'id'>[]): number => {
+    if (incoming.length === 0) return 0;
+    const toAdd: InvestmentAsset[] = incoming.map((item) => {
+      const id = generateId('inv');
+      const movs =
+        item.movements && item.movements.length > 0
+          ? item.movements
+          : ensureBaselineMovements({ ...item, id });
+      const calc = recalculateAssetFromMovements(item.quantity, movs);
+      return {
+        ...item,
+        id,
+        movements: movs,
+        averagePrice: calc.averagePrice,
+        currentPrice: calc.currentPrice,
+        previousYield: calc.previousYield > 0 ? calc.previousYield : item.previousYield,
+      };
+    });
+
+    setData((prev) => ({
+      ...prev,
+      investments: [...toAdd, ...(prev.investments ?? [])],
+    }));
+    showToast(`${toAdd.length} investimento(s) importado(s) com saldo calculado automaticamente.`);
+    return toAdd.length;
   };
 
   const deleteInvestment = (id: string) => {
@@ -843,6 +984,9 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         addInvestment,
         updateInvestmentPrice,
         addInvestmentYield,
+        addInvestmentMovement,
+        deleteInvestmentMovement,
+        importInvestmentsBatch,
         redeemInvestment,
         deleteInvestment,
         stockTrades,

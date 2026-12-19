@@ -149,6 +149,16 @@ export type NavSection =
 
 export type AssetClass = 'renda_fixa' | 'acoes' | 'fiis' | 'cripto' | 'imobilizado';
 
+export type InvestmentMovementType = 'aporte' | 'resgate' | 'rendimento';
+
+export interface InvestmentMovement {
+  id: string;
+  type: InvestmentMovementType;
+  amount: number;
+  date: string; // YYYY-MM-DD
+  note?: string;
+}
+
 export interface InvestmentAsset {
   id: string;
   assetClass: AssetClass;
@@ -164,6 +174,7 @@ export interface InvestmentAsset {
   cdiPercent?: number; // ex: 100 para 100% do CDI (Caixinha / CDB DI)
   appliedDate?: string; // YYYY-MM-DD data da aplicação para cálculo automático
   previousYield?: number; // rendimento já recebido / acumulado informado manualmente
+  movements?: InvestmentMovement[]; // histórico de entradas, saídas e rendimentos
   notes?: string;
 }
 
