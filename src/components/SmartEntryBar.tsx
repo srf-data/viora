@@ -54,6 +54,7 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
   const [hasParsed, setHasParsed] = useState(false);
   const [aiLoading, setAiLoading] = useState(false);
   const [parseSource, setParseSource] = useState<'gemini' | 'local' | null>(null);
+  const [fallbackHint, setFallbackHint] = useState<string | null>(null);
 
   // Geolocation state (explicit user opt-in)
   const [locLoading, setLocLoading] = useState(false);
@@ -99,6 +100,7 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
     const textToParse = (overrideText ?? nlpText).trim();
     if (!textToParse) return;
     setAiLoading(true);
+    setFallbackHint(null);
 
     try {
       const token = await getAccessToken();
@@ -133,6 +135,7 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
               cardId: validCard?.id,
               accountId: validCard?.linkedAccountId ?? accounts[0]?.id,
               merchant: nearbyMerchant || undefined,
+              notes: it.notes ? String(it.notes).trim() : undefined,
               installments: Number(it.installments) > 1 ? Number(it.installments) : undefined,
               isRecurring: Boolean(it.isRecurring),
               confidence: 0.98,
@@ -143,9 +146,12 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
           setHasParsed(true);
           return;
         }
+      } else {
+        const errBody = await resp.json().catch(() => ({}));
+        setFallbackHint(errBody?.error || `HTTP ${resp.status}`);
       }
     } catch {
-      // Fall back transparently to local NLP engine when server/API is offline
+      setFallbackHint('Servidor IA offline (usando modo local)');
     } finally {
       setAiLoading(false);
     }
@@ -187,6 +193,7 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
             accountId: item.accountId ?? accounts[0]?.id,
             cardId: item.cardId,
             merchant: item.merchant,
+            notes: item.notes,
             tags: item.isRecurring ? ['recorrente'] : [],
             isRecurring: item.isRecurring,
             recurrenceInterval: item.isRecurring ? 'monthly' : undefined,
@@ -205,6 +212,7 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
           accountId: item.accountId ?? accounts[0]?.id,
           cardId: item.cardId,
           merchant: item.merchant,
+          notes: item.notes,
           tags: item.isRecurring ? ['recorrente'] : [],
           isRecurring: item.isRecurring,
           recurrenceInterval: item.isRecurring ? 'monthly' : undefined,
@@ -530,6 +538,11 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
                           {parseSource === 'gemini' ? 'Gemini IA' : 'Motor Local'}
                         </span>
                       )}
+                      {fallbackHint && parseSource === 'local' && (
+                        <span className="text-[10px] font-normal" style={{ color: 'var(--text-muted)' }}>
+                          ({fallbackHint})
+                        </span>
+                      )}
                     </span>
                     <span className="text-xs font-semibold tabular-nums" style={{ color: 'var(--accent-secondary)' }}>
                       Total:{' '}
@@ -677,6 +690,17 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
                             </span>
                           )}
                         </div>
+
+                        {draft.notes !== undefined && (
+                          <input
+                            type="text"
+                            value={draft.notes}
+                            onChange={(e) => updateDraft(draft.tempId, { notes: e.target.value })}
+                            placeholder="Comentário / detalhe (opcional)"
+                            className="viora-input w-full px-2.5 py-1 text-[11px]"
+                            style={{ color: 'var(--text-secondary)' }}
+                          />
+                        )}
                       </div>
                     ))}
                   </div>

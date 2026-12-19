@@ -120,6 +120,7 @@ export interface SmartParsedItem {
   cardId?: string;
   accountId?: string;
   merchant?: string;
+  notes?: string;
   installments?: number;
   isRecurring?: boolean;
   confidence: number;
