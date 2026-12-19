@@ -173,6 +173,7 @@ export interface InvestmentAsset {
   monthlyIncome?: number; // dividendo/aluguel mensal estimado (opcional)
   cdiPercent?: number; // ex: 100 para 100% do CDI (Caixinha / CDB DI)
   appliedDate?: string; // YYYY-MM-DD data da aplicação para cálculo automático
+  lastYieldCalcDate?: string; // YYYY-MM-DD última data em que o rendimento CDI foi calculado
   previousYield?: number; // rendimento já recebido / acumulado informado manualmente
   movements?: InvestmentMovement[]; // histórico de entradas, saídas e rendimentos
   notes?: string;

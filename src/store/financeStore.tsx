@@ -26,6 +26,7 @@ import {
   DEMO_STOCK_TRADES,
 } from '../data/seedData';
 import { addMonthsISO, generateId } from '../utils/formatters';
+import { computeCdiAccruedSince } from '../utils/bcbRates';
 import {
   ensureBaselineMovements,
   recalculateAssetFromMovements,
@@ -112,6 +113,7 @@ interface FinanceContextValue {
     options?: { syncAccountId?: string }
   ) => void;
   deleteInvestmentMovement: (id: string, movementId: string) => void;
+  applyCdiYieldUntilToday: (targetId: string | 'all', cdiAnnual: number) => number;
   importInvestmentsBatch: (assets: Omit<InvestmentAsset, 'id'>[]) => number;
   redeemInvestment: (id: string, redeemAmount: number, targetAccountId: string) => void;
   deleteInvestment: (id: string) => void;
@@ -738,6 +740,68 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     showToast('Movimentação removida e saldo recalculado.');
   };
 
+  const applyCdiYieldUntilToday = (targetId: string | 'all', cdiAnnual: number): number => {
+    const todayISO = new Date().toISOString().slice(0, 10);
+    let updatedCount = 0;
+    let totalAdded = 0;
+
+    setData((prev) => ({
+      ...prev,
+      investments: (prev.investments ?? []).map((inv) => {
+        if (targetId !== 'all' && inv.id !== targetId) return inv;
+        if (inv.assetClass !== 'renda_fixa' || !inv.cdiPercent || inv.cdiPercent <= 0) return inv;
+
+        const baseMovs = ensureBaselineMovements(inv);
+        const earliestMovDate =
+          baseMovs.length > 0
+            ? [...baseMovs].sort((a, b) => a.date.localeCompare(b.date))[0].date
+            : undefined;
+        const startDate = inv.lastYieldCalcDate || inv.appliedDate || earliestMovDate;
+        if (!startDate || startDate >= todayISO) return inv;
+
+        const currentTotal = inv.quantity * inv.currentPrice;
+        if (currentTotal <= 0) return inv;
+
+        const res = computeCdiAccruedSince(currentTotal, cdiAnnual, inv.cdiPercent, startDate);
+        if (res.accruedYield < 0.01) return inv;
+
+        const yieldMov: InvestmentMovement = {
+          id: generateId('imov'),
+          type: 'rendimento',
+          amount: res.accruedYield,
+          date: todayISO,
+          note: `Rendimento CDI estimado (${inv.cdiPercent}% CDI · ${res.businessDays} dias úteis)`,
+        };
+
+        const nextMovs = [...baseMovs, yieldMov];
+        const calc = recalculateAssetFromMovements(inv.quantity, nextMovs);
+        updatedCount += 1;
+        totalAdded += res.accruedYield;
+
+        return {
+          ...inv,
+          movements: nextMovs,
+          averagePrice: calc.averagePrice,
+          currentPrice: calc.currentPrice,
+          previousYield: calc.previousYield,
+          lastYieldCalcDate: todayISO,
+        };
+      }),
+    }));
+
+    if (updatedCount > 0) {
+      showToast(
+        `Rendimento CDI atualizado em ${updatedCount} ativo(s): +${totalAdded.toLocaleString('pt-BR', {
+          style: 'currency',
+          currency: 'BRL',
+        })}.`
+      );
+    } else {
+      showToast('Todos os ativos CDI já estão atualizados até hoje (ou sem data de aplicação anterior a hoje).');
+    }
+    return totalAdded;
+  };
+
   const importInvestmentsBatch = (incoming: Omit<InvestmentAsset, 'id'>[]): number => {
     if (incoming.length === 0) return 0;
     const toAdd: InvestmentAsset[] = incoming.map((item) => {
@@ -986,6 +1050,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         addInvestmentYield,
         addInvestmentMovement,
         deleteInvestmentMovement,
+        applyCdiYieldUntilToday,
         importInvestmentsBatch,
         redeemInvestment,
         deleteInvestment,

@@ -95,6 +95,7 @@ export const InvestmentsPage: React.FC = () => {
     updateInvestmentPrice,
     addInvestmentMovement,
     deleteInvestmentMovement,
+    applyCdiYieldUntilToday,
     importInvestmentsBatch,
     deleteInvestment,
     totalInvestmentsValue,
@@ -976,9 +977,9 @@ export const InvestmentsPage: React.FC = () => {
                   disabled={rateStatus === 'loading'}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border cursor-pointer hover:border-[var(--accent-primary)]"
                   style={{
-                    backgroundColor: 'var(--accent-soft)',
-                    borderColor: 'var(--border-strong)',
-                    color: 'var(--accent-secondary)',
+                    backgroundColor: 'var(--bg-muted)',
+                    borderColor: 'var(--border-subtle)',
+                    color: 'var(--text-secondary)',
                   }}
                 >
                   {rateStatus === 'loading' ? (
@@ -987,6 +988,16 @@ export const InvestmentsPage: React.FC = () => {
                     <RefreshCw size={13} />
                   )}
                   Atualizar BCB
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyCdiYieldUntilToday('all', cdiAnnual)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold text-white cursor-pointer hover:opacity-95 transition-opacity"
+                  style={{ backgroundColor: 'var(--accent-primary)' }}
+                  title="Calcula e soma automaticamente o rendimento CDI pelo tempo decorrido até hoje em todas as caixinhas e CDBs"
+                >
+                  <Sparkles size={13} />
+                  Calcular rendimentos até hoje
                 </button>
               </div>
             </div>
@@ -1044,29 +1055,31 @@ export const InvestmentsPage: React.FC = () => {
                             )}
                           </div>
                           {a.assetClass === 'renda_fixa' && a.cdiPercent && (
-                            <div className="text-[10px] mt-0.5 tabular-nums flex flex-wrap items-center gap-2" style={{ color: 'var(--income)' }}>
+                            <div className="text-[10px] mt-1 tabular-nums flex flex-wrap items-center gap-2" style={{ color: 'var(--income)' }}>
                               <span>
                                 ~{formatBRL(computeCdiMonthlyYield(totalNow, cdiAnnual, a.cdiPercent), privacyMode)}/mês ({((cdiAnnual * a.cdiPercent) / 100).toFixed(2)}% a.a.)
                               </span>
-                              {a.appliedDate && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    const calc = computeCdiAccruedSince(totalCost, cdiAnnual, a.cdiPercent!, a.appliedDate!);
-                                    if (calc.currentValue > 0 && a.quantity > 0) {
-                                      updateInvestmentPrice(
-                                        a.id,
-                                        Math.round(((calc.currentValue + (a.previousYield ?? 0)) / a.quantity) * 100) / 100
-                                      );
-                                    }
-                                  }}
-                                  className="underline cursor-pointer"
-                                  style={{ color: 'var(--accent-secondary)' }}
-                                  title={`Recalcular valor atual desde ${formatDateBR(a.appliedDate)}`}
-                                >
-                                  Recalcular desde {formatDateBR(a.appliedDate)}
-                                </button>
-                              )}
+                              <button
+                                type="button"
+                                onClick={() => applyCdiYieldUntilToday(a.id, cdiAnnual)}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold cursor-pointer hover:opacity-90 transition-opacity"
+                                style={{
+                                  backgroundColor: 'var(--income-soft)',
+                                  color: 'var(--income)',
+                                }}
+                                title={
+                                  a.lastYieldCalcDate
+                                    ? `Último cálculo em ${formatDateBR(a.lastYieldCalcDate)}. Clique para atualizar até hoje.`
+                                    : a.appliedDate
+                                    ? `Calcular rendimento CDI acumulado desde ${formatDateBR(a.appliedDate)} até hoje`
+                                    : 'Calcular rendimento CDI acumulado até hoje'
+                                }
+                              >
+                                <Sparkles size={10} />
+                                {a.lastYieldCalcDate === new Date().toISOString().slice(0, 10)
+                                  ? 'Atualizado hoje'
+                                  : 'Calcular rendimento'}
+                              </button>
                             </div>
                           )}
                         </td>
@@ -1337,6 +1350,22 @@ export const InvestmentsPage: React.FC = () => {
                     ? 'Registrar Saída e Recalcular Saldo'
                     : 'Registrar Rendimento e Recalcular Saldo'}
                 </button>
+
+                {movType === 'rendimento' && movAsset.assetClass === 'renda_fixa' && movAsset.cdiPercent && (
+                  <button
+                    type="button"
+                    onClick={() => applyCdiYieldUntilToday(movAsset.id, cdiAnnual)}
+                    className="w-full py-2 rounded-xl text-xs font-semibold border flex items-center justify-center gap-1.5 cursor-pointer hover:opacity-95 transition-opacity"
+                    style={{
+                      backgroundColor: 'var(--income-soft)',
+                      borderColor: 'var(--income)',
+                      color: 'var(--income)',
+                    }}
+                  >
+                    <Sparkles size={13} />
+                    Calcular rendimento CDI automaticamente até hoje ({movAsset.cdiPercent}% CDI)
+                  </button>
+                )}
               </form>
 
               {/* Movement History */}
