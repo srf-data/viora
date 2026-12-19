@@ -547,8 +547,8 @@ const VioraShell: React.FC = () => {
                 style={
                   theme === 'light'
                     ? {
-                        background: 'radial-gradient(circle at 30% 30%, #ffffff 0%, #f5f2ff 90%)',
-                        boxShadow: 'inset 0 1px 4px rgba(124, 58, 237, 0.12)',
+                        background: 'radial-gradient(circle at 30% 28%, #ffffff 0%, #f3e8ff 52%, #ddd6fe 100%)',
+                        boxShadow: 'inset 0 2px 8px rgba(255, 255, 255, 0.9), inset 0 -3px 8px rgba(139, 92, 246, 0.22)',
                       }
                     : {
                         background: 'radial-gradient(circle at 30% 30%, #2e1860 0%, #160d2e 75%)',
