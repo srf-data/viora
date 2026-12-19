@@ -132,6 +132,7 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
   const [mNotes, setMNotes] = useState('');
   const [mTags, setMTags] = useState('');
   const [mReceipt, setMReceipt] = useState('');
+  const [mError, setMError] = useState<string | null>(null);
   const [newCatName, setNewCatName] = useState('');
   const [showNewCat, setShowNewCat] = useState(false);
 
@@ -343,10 +344,30 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
     );
   };
 
+  const parseAmountInput = (raw: string): number => {
+    const cleaned = raw.replace(/R\$\s*/gi, '').replace(/\s+/g, '').trim();
+    if (!cleaned) return NaN;
+    if (cleaned.includes(',') && cleaned.includes('.')) {
+      return parseFloat(cleaned.replace(/\./g, '').replace(',', '.'));
+    }
+    if (cleaned.includes(',')) {
+      return parseFloat(cleaned.replace(',', '.'));
+    }
+    return parseFloat(cleaned);
+  };
+
   const handleManualSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const numeric = parseFloat(mAmount.replace(/\./g, '').replace(',', '.'));
-    if (!mDesc.trim() || isNaN(numeric) || numeric <= 0) return;
+    setMError(null);
+    const numeric = parseAmountInput(mAmount);
+    if (!mDesc.trim()) {
+      setMError('Informe uma descrição para a movimentação.');
+      return;
+    }
+    if (isNaN(numeric) || numeric <= 0) {
+      setMError('Informe um valor numérico válido maior que zero (ex: 150,00).');
+      return;
+    }
 
     addTransaction(
       {
@@ -997,6 +1018,14 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
       {/* MODE 2: CONVENTIONAL FORM */}
       {mode === 'manual' && (
         <form onSubmit={handleManualSubmit} className="space-y-4">
+          {mError && (
+            <div
+              className="px-3 py-2 rounded-xl text-xs font-medium"
+              style={{ backgroundColor: 'var(--expense-soft)', color: 'var(--expense)' }}
+            >
+              {mError}
+            </div>
+          )}
           <div className="grid grid-cols-4 gap-1.5 p-1 rounded-xl" style={{ backgroundColor: 'var(--bg-muted)' }}>
             {[
               { id: 'expense', label: 'Despesa' },

@@ -9,6 +9,7 @@ import {
   FileSpreadsheet,
   Filter,
   Lightbulb,
+  Loader2,
   PiggyBank,
   Plus,
   Send,
@@ -33,6 +34,7 @@ import {
   YAxis,
 } from 'recharts';
 import { useFinance } from '../store/financeStore';
+import { useAuth } from '../store/authStore';
 import { BankCardVisual } from '../components/BankCardVisual';
 import { VioraSelect } from '../components/ui/VioraSelect';
 import {
@@ -81,11 +83,14 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
     loadDemoData,
   } = useFinance();
 
+  const { getAccessToken } = useAuth();
   const [period, setPeriod] = useState<'this_month' | 'last_3_months' | 'this_year'>('this_month');
   const [filterAccountId, setFilterAccountId] = useState<string>('all');
   const [filterCategoryId, setFilterCategoryId] = useState<string>('all');
   const [chartTab, setChartTab] = useState<'cashflow' | 'budget'>('cashflow');
   const [statTab, setStatTab] = useState<'expense' | 'income'>('expense');
+  const [aiInsights, setAiInsights] = useState<Array<{ title: string; detail: string; tone: 'good' | 'warn' | 'info' }> | null>(null);
+  const [aiInsightsLoading, setAiInsightsLoading] = useState(false);
 
   const now = new Date();
   const currentYM = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
@@ -309,6 +314,49 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
 
     return list.slice(0, 3);
   }, [transactions, categories, currentYM, kpis, privacyMode]);
+
+  const handleGenerateAiInsights = async () => {
+    setAiInsightsLoading(true);
+    try {
+      const token = await getAccessToken();
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (token) headers.Authorization = `Bearer ${token}`;
+
+      const resp = await fetch('/api/parse-transaction', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          action: 'insights',
+          summary: {
+            periodo: period,
+            receitas: Math.round(kpis.income),
+            receitaPassiva: Math.round(kpis.passiveIncome),
+            despesas: Math.round(kpis.expense),
+            economia: Math.round(kpis.savings),
+            taxaEconomiaPct: Number(kpis.savingsRate.toFixed(1)),
+            independenciometroPct: Number(kpis.independencePct.toFixed(1)),
+            orcamentoTotal: kpis.totalBudget,
+            patrimonioTotal: Math.round(totalNetWorth),
+            topCategoriasDespesa: categoryBreakdown.slice(0, 5).map((c) => ({
+              categoria: c.name,
+              valor: Math.round(c.amount),
+              pct: c.pct,
+            })),
+          },
+        }),
+      });
+      if (resp.ok) {
+        const json = await resp.json();
+        if (Array.isArray(json.insights) && json.insights.length > 0) {
+          setAiInsights(json.insights);
+        }
+      }
+    } finally {
+      setAiInsightsLoading(false);
+    }
+  };
+
+  const displayedInsights = aiInsights ?? insights;
 
   const cardDisplayAmount = selectedCard
     ? getCardCurrentInvoice(selectedCard.id)
@@ -1143,15 +1191,32 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
             )}
           </div>
 
-          {/* Real-Data Smart Insights */}
+          {/* Real-Data Smart Insights + On-Demand Gemini AI */}
           <div className="viora-card p-4 space-y-3">
-            <div className="flex items-center gap-2">
-              <Lightbulb size={15} style={{ color: 'var(--accent-secondary)' }} />
-              <h3 className="text-sm font-semibold">Insights Viora</h3>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Lightbulb size={15} style={{ color: 'var(--accent-secondary)' }} />
+                <h3 className="text-sm font-semibold">Insights Viora</h3>
+              </div>
+              <button
+                type="button"
+                onClick={handleGenerateAiInsights}
+                disabled={aiInsightsLoading || transactions.length === 0}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-semibold border cursor-pointer disabled:opacity-45 hover:border-[var(--accent-primary)] transition-colors"
+                style={{
+                  backgroundColor: 'var(--accent-soft)',
+                  borderColor: 'var(--border-strong)',
+                  color: 'var(--accent-secondary)',
+                }}
+                title="Gerar análise personalizada com Gemini IA"
+              >
+                {aiInsightsLoading ? <Loader2 size={10} className="animate-spin" /> : <Sparkles size={10} />}
+                {aiInsights ? 'Atualizar IA' : 'Analisar IA'}
+              </button>
             </div>
 
             <div className="space-y-2.5">
-              {insights.map((ins, i) => (
+              {displayedInsights.map((ins, i) => (
                 <div
                   key={i}
                   className="p-3 rounded-xl border space-y-1"

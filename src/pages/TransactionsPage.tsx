@@ -185,6 +185,11 @@ export const TransactionsPage: React.FC<TransactionsPageProps> = ({ onOpenQuickE
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0 flex-1">
                         <div className="text-[12.5px] font-medium truncate">{tx.description}</div>
+                        {tx.notes && (
+                          <div className="text-[10.5px] truncate mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                            {tx.notes}
+                          </div>
+                        )}
                         <div className="text-[10.5px] mt-0.5 flex flex-wrap items-center gap-1.5" style={{ color: 'var(--text-muted)' }}>
                           <span
                             className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium"
@@ -200,6 +205,22 @@ export const TransactionsPage: React.FC<TransactionsPageProps> = ({ onOpenQuickE
                           <span>·</span>
                           <span className="tabular-nums">{formatDateBR(tx.date)}</span>
                         </div>
+                        {tx.tags && tx.tags.length > 0 && (
+                          <div className="flex flex-wrap gap-1 mt-1">
+                            {tx.tags.map((tag) => (
+                              <span
+                                key={tag}
+                                className="px-1.5 py-0.5 rounded text-[9.5px] font-medium"
+                                style={{
+                                  backgroundColor: 'var(--accent-soft)',
+                                  color: 'var(--accent-secondary)',
+                                }}
+                              >
+                                #{tag}
+                              </span>
+                            ))}
+                          </div>
+                        )}
                       </div>
 
                       <div className="text-right shrink-0">
@@ -307,9 +328,25 @@ export const TransactionsPage: React.FC<TransactionsPageProps> = ({ onOpenQuickE
                       >
                         <td className="py-3 pr-4">
                           <div className="font-medium text-xs">{tx.description}</div>
-                          {tx.merchant && (
-                            <div className="text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
-                              {tx.merchant}
+                          {(tx.merchant || tx.notes) && (
+                            <div className="text-[10.5px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                              {[tx.merchant, tx.notes].filter(Boolean).join(' · ')}
+                            </div>
+                          )}
+                          {tx.tags && tx.tags.length > 0 && (
+                            <div className="flex flex-wrap gap-1 mt-1">
+                              {tx.tags.map((tag) => (
+                                <span
+                                  key={tag}
+                                  className="px-1.5 py-0.5 rounded text-[9.5px] font-medium"
+                                  style={{
+                                    backgroundColor: 'var(--accent-soft)',
+                                    color: 'var(--accent-secondary)',
+                                  }}
+                                >
+                                  #{tag}
+                                </span>
+                              ))}
                             </div>
                           )}
                         </td>

@@ -49,7 +49,47 @@ export default async function handler(req: any, res: any) {
     return res.status(429).json({ error: 'Limite de requisições atingido. Aguarde 1 minuto.' });
   }
 
-  const { action = 'parse', text, todayISO, categories = [], cards = [], descriptions = [] } = req.body || {};
+  const { action = 'parse', text, todayISO, categories = [], cards = [], descriptions = [], summary } = req.body || {};
+
+  // MODE C: On-demand personalized financial insights powered by Gemini
+  if (action === 'insights') {
+    if (!summary || typeof summary !== 'object') {
+      return res.status(400).json({ error: 'Resumo financeiro ausente.' });
+    }
+    try {
+      const ai = new GoogleGenAI({ apiKey });
+      const prompt = `Você é um consultor financeiro pessoal brasileiro (moeda BRL) do app Viora.
+Analise os dados financeiros agregados abaixo e gere EXATAMENTE 3 insights curtos, práticos, diretos e acionáveis em português brasileiro.
+Identifique desvios de orçamento, oportunidades reais de economia ou pontos positivos.
+Use tone: "warn" (alerta/desvio), "good" (elogio/meta atingida) ou "info" (oportunidade/dica).
+
+Resumo financeiro: ${JSON.stringify(summary).slice(0, 2500)}`;
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-3.5-flash-lite',
+        contents: prompt,
+        config: {
+          responseMimeType: 'application/json',
+          responseJsonSchema: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                title: { type: Type.STRING, description: 'Título curto (máx 45 caracteres)' },
+                detail: { type: Type.STRING, description: 'Recomendação prática em 1-2 frases' },
+                tone: { type: Type.STRING, description: 'good, warn ou info' },
+              },
+              required: ['title', 'detail', 'tone'],
+            },
+          },
+        },
+      });
+      const parsed = JSON.parse(response.text || '[]');
+      return res.status(200).json({ insights: Array.isArray(parsed) ? parsed.slice(0, 3) : [] });
+    } catch (err: any) {
+      return res.status(500).json({ error: 'Erro ao gerar insights com Gemini IA.', detail: err?.message });
+    }
+  }
 
   // MODE B: Batch AI categorization for imported CSV/OFX/Excel bank statements (preserves exact file amounts/dates)
   if (action === 'categorize_batch') {
