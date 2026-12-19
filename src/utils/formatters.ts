@@ -58,6 +58,35 @@ export function addMonthsISO(isoDate: string, monthsToAdd: number): string {
   return toISODate(date);
 }
 
+/**
+ * Calcula a data real de vencimento da fatura de um cartão de crédito
+ * a partir da data da compra/parcela, dia de fechamento e dia de vencimento do cartão.
+ */
+export function computeCardDueDateISO(
+  txDateISO: string,
+  closingDay: number,
+  dueDay: number
+): string {
+  const parts = txDateISO.split('-').map(Number);
+  if (parts.length !== 3 || parts.some(isNaN)) return txDateISO;
+  const [y, m, d] = parts;
+  // Closing month (0-indexed)
+  let closingMonth = m - 1;
+  if (d >= closingDay) {
+    closingMonth += 1;
+  }
+  // Due month relative to closing month
+  let dueMonth = closingMonth;
+  if (dueDay < closingDay) {
+    dueMonth += 1;
+  }
+  const targetYear = y + Math.floor(dueMonth / 12);
+  const normMonth = ((dueMonth % 12) + 12) % 12;
+  const maxDayInMonth = new Date(targetYear, normMonth + 1, 0).getDate();
+  const safeDay = Math.min(Math.max(1, dueDay), maxDayInMonth);
+  return toISODate(new Date(targetYear, normMonth, safeDay));
+}
+
 export function generateId(prefix = 'id'): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 }

@@ -40,6 +40,7 @@ import { useAuth } from '../store/authStore';
 import { BankCardVisual } from '../components/BankCardVisual';
 import { VioraSelect } from '../components/ui/VioraSelect';
 import {
+  computeCardDueDateISO,
   formatBRL,
   formatCompactBRL,
   formatShortDateBR,
@@ -271,13 +272,23 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
       .sort((a, b) => b.amount - a.amount);
   }, [filteredTransactions, categories, statTab]);
 
-  // Upcoming pending bills
+  // Upcoming pending bills (for credit card purchases, use the card's actual invoice due date)
   const upcomingBills = useMemo(() => {
     return transactions
       .filter((t) => t.status === 'pending' && t.type === 'expense')
-      .sort((a, b) => a.date.localeCompare(b.date))
+      .map((t) => {
+        const card =
+          t.paymentMethod === 'credit'
+            ? cards.find((c) => c.id === t.cardId) ?? (cards.length === 1 ? cards[0] : undefined)
+            : undefined;
+        const dueDate = card
+          ? computeCardDueDateISO(t.date, card.closingDay, card.dueDay)
+          : t.date;
+        return { ...t, dueDate, cardName: card?.name };
+      })
+      .sort((a, b) => a.dueDate.localeCompare(b.dueDate))
       .slice(0, 4);
-  }, [transactions]);
+  }, [transactions, cards]);
 
   const upcomingTotal = useMemo(
     () => upcomingBills.reduce((s, b) => s + b.amount, 0),
@@ -1299,7 +1310,8 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
                     <div className="min-w-0 pr-2">
                       <p className="text-xs font-medium truncate">{bill.description}</p>
                       <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                        Vence em {formatShortDateBR(bill.date)}
+                        Vence em {formatShortDateBR(bill.dueDate)}
+                        {bill.cardName ? ` • ${bill.cardName}` : ''}
                       </p>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
