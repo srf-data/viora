@@ -25,7 +25,7 @@ import {
   DEMO_OPTION_TRADES,
   DEMO_STOCK_TRADES,
 } from '../data/seedData';
-import { addMonthsISO, generateId } from '../utils/formatters';
+import { addMonthsISO, computeCardDueDateISO, generateId } from '../utils/formatters';
 import {
   computeDailyCdiYieldFromMovements,
   fetchBcbCdiDailySeries,
@@ -1461,42 +1461,77 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const totalNetWorth = totalAvailableBalance + totalInvestmentsValue;
 
   const getCardCurrentInvoice = (cardId: string): number => {
-    const now = new Date();
-    const ym = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const todayISO = new Date().toISOString().slice(0, 10);
+    const todayYM = todayISO.slice(0, 7);
     const card = data.cards.find((c) => c.id === cardId);
     const isCreditCard = card?.kind === 'credit';
-    return data.transactions
+    const currentDueYM = card
+      ? computeCardDueDateISO(todayISO, card.closingDay, card.dueDay).slice(0, 7)
+      : todayYM;
+
+    const gross = data.transactions
+      .filter((t) => {
+        if (t.cardId !== cardId || t.type !== 'expense') return false;
+        if (!(t.paymentMethod === 'credit' || isCreditCard)) return false;
+        const txDueYM = card
+          ? computeCardDueDateISO(t.date, card.closingDay, card.dueDay).slice(0, 7)
+          : t.date.slice(0, 7);
+        return txDueYM === currentDueYM;
+      })
+      .reduce((sum, t) => sum + t.amount, 0);
+
+    const paid = data.transactions
       .filter(
         (t) =>
           t.cardId === cardId &&
-          t.type === 'expense' &&
-          (t.paymentMethod === 'credit' || isCreditCard) &&
-          t.date.startsWith(ym)
+          t.type === 'invoice_payment' &&
+          t.status === 'completed' &&
+          (t.date.slice(0, 7) === currentDueYM || t.date.slice(0, 7) === todayYM)
       )
       .reduce((sum, t) => sum + t.amount, 0);
+
+    return Math.max(0, Math.round((gross - paid) * 100) / 100);
   };
 
   const getCardNextInvoices = (cardId: string) => {
     const monthsPt = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
-    const now = new Date();
+    const todayISO = new Date().toISOString().slice(0, 10);
     const card = data.cards.find((c) => c.id === cardId);
     const isCreditCard = card?.kind === 'credit';
+    const baseDueISO = card
+      ? computeCardDueDateISO(todayISO, card.closingDay, card.dueDay)
+      : todayISO;
+    const [baseY, baseM] = baseDueISO.split('-').map(Number);
+
     const list: Array<{ monthLabel: string; amount: number }> = [];
     for (let i = 0; i < 4; i++) {
-      const target = new Date(now.getFullYear(), now.getMonth() + i, 1);
-      const ym = `${target.getFullYear()}-${String(target.getMonth() + 1).padStart(2, '0')}`;
-      const amount = data.transactions
+      const target = new Date(baseY, baseM - 1 + i, 1);
+      const targetYM = `${target.getFullYear()}-${String(target.getMonth() + 1).padStart(2, '0')}`;
+
+      const gross = data.transactions
+        .filter((t) => {
+          if (t.cardId !== cardId || t.type !== 'expense') return false;
+          if (!(t.paymentMethod === 'credit' || isCreditCard)) return false;
+          const txDueYM = card
+            ? computeCardDueDateISO(t.date, card.closingDay, card.dueDay).slice(0, 7)
+            : t.date.slice(0, 7);
+          return txDueYM === targetYM;
+        })
+        .reduce((sum, t) => sum + t.amount, 0);
+
+      const paid = data.transactions
         .filter(
           (t) =>
             t.cardId === cardId &&
-            t.type === 'expense' &&
-            (t.paymentMethod === 'credit' || isCreditCard) &&
-            t.date.startsWith(ym)
+            t.type === 'invoice_payment' &&
+            t.status === 'completed' &&
+            t.date.slice(0, 7) === targetYM
         )
         .reduce((sum, t) => sum + t.amount, 0);
+
       list.push({
         monthLabel: `${monthsPt[target.getMonth()]}/${String(target.getFullYear()).slice(-2)}`,
-        amount,
+        amount: Math.max(0, Math.round((gross - paid) * 100) / 100),
       });
     }
     return list;
