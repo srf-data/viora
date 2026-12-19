@@ -94,7 +94,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
       if (session?.user) {
-        setUser(mapSbUser(session.user));
+        const mapped = mapSbUser(session.user);
+        setUser((prev) => (prev && prev.id === mapped.id && prev.email === mapped.email ? prev : mapped));
       } else {
         setUser((prev) => (prev?.isDemo ? prev : null));
       }

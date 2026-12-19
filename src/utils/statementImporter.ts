@@ -205,12 +205,13 @@ function parsePersonalControlWorkbook(
     }
     if (labelKey === 'fonteativa') {
       section = 'income_active';
-      // Also map REALIZADO columns from this header row + month row above
+      // Map ONLY Jan..Dec REALIZADO columns (stop immediately at TOTAL / MEDIA columns!)
       const monthRow = matrix[r - 1] ?? [];
       currentMonthCols = [];
       let lastMonth = 0;
       for (let c = 0; c < Math.max(row.length, monthRow.length); c++) {
         const mKey = normalizeTextKey(String(monthRow[c] ?? ''));
+        if (mKey === 'total' || mKey.startsWith('media')) break;
         if (PT_MONTH_INDEX[mKey]) lastMonth = PT_MONTH_INDEX[mKey];
         const hKey = normalizeTextKey(String(row[c] ?? ''));
         if (hKey === 'realizado' && lastMonth > 0) {
@@ -233,6 +234,7 @@ function parsePersonalControlWorkbook(
       let lastMonth = 0;
       for (let c = 0; c < Math.max(row.length, monthRow.length); c++) {
         const mKey = normalizeTextKey(String(monthRow[c] ?? ''));
+        if (mKey === 'total' || mKey.startsWith('media')) break;
         if (PT_MONTH_INDEX[mKey]) lastMonth = PT_MONTH_INDEX[mKey];
         const hKey = normalizeTextKey(String(row[c] ?? ''));
         if (hKey === 'realizado' && lastMonth > 0) {

@@ -260,7 +260,8 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     if (isSupabaseConfigured && supabase && user.isCloud && !user.isDemo) {
       let cancelled = false;
-      setCloudLoading(true);
+      const hasLocalCache = Boolean(localStorage.getItem(key));
+      if (!hasLocalCache) setCloudLoading(true);
       supabase
         .from('viora_user_state')
         .select('data')
