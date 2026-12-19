@@ -193,6 +193,12 @@ export interface OptionTrade {
   date: string;
 }
 
+export interface SavedPlace {
+  id: string;
+  name: string;
+  defaultCategoryId?: string;
+}
+
 export interface OperationalCostState {
   liquidationFee: number;
   registrationFee: number;

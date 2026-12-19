@@ -9,6 +9,7 @@ import {
   NavSection,
   OperationalCostState,
   OptionTrade,
+  SavedPlace,
   StockTrade,
   ThemeMode,
   Transaction,
@@ -38,6 +39,7 @@ interface PersistedUserData {
   stockTrades?: StockTrade[];
   optionTrades?: OptionTrade[];
   operationalCosts?: OperationalCostState;
+  savedPlaces?: SavedPlace[];
 }
 
 const DEFAULT_OPERATIONAL_COSTS: OperationalCostState = {
@@ -112,6 +114,11 @@ interface FinanceContextValue {
 
   operationalCosts: OperationalCostState;
   setOperationalCosts: (next: OperationalCostState) => void;
+
+  savedPlaces: SavedPlace[];
+  addSavedPlace: (name: string, defaultCategoryId?: string) => void;
+  deleteSavedPlace: (id: string) => void;
+
   syncStatus: 'local' | 'syncing' | 'synced' | 'error';
 
   totalInvestmentsValue: number;
@@ -235,6 +242,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
             stockTrades: parsed.stockTrades ?? (user.isDemo ? DEMO_STOCK_TRADES : []),
             optionTrades: parsed.optionTrades ?? (user.isDemo ? DEMO_OPTION_TRADES : []),
             operationalCosts: parsed.operationalCosts ?? DEFAULT_OPERATIONAL_COSTS,
+            savedPlaces: parsed.savedPlaces ?? [],
           });
         } else {
           const initial = user.isDemo ? createDemoUserData() : createEmptyUserData();
@@ -270,6 +278,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
               stockTrades: parsed.stockTrades ?? [],
               optionTrades: parsed.optionTrades ?? [],
               operationalCosts: parsed.operationalCosts ?? DEFAULT_OPERATIONAL_COSTS,
+              savedPlaces: parsed.savedPlaces ?? [],
             });
           }
           setSyncStatus('synced');
@@ -552,6 +561,29 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setData((prev) => ({ ...prev, operationalCosts: next }));
   };
 
+  const savedPlaces = data.savedPlaces ?? [];
+
+  const addSavedPlace = (name: string, defaultCategoryId?: string) => {
+    const clean = name.trim();
+    if (!clean) return;
+    setData((prev) => {
+      const existing = prev.savedPlaces ?? [];
+      if (existing.some((p) => p.name.toLowerCase() === clean.toLowerCase())) return prev;
+      return {
+        ...prev,
+        savedPlaces: [{ id: generateId('plc'), name: clean, defaultCategoryId }, ...existing],
+      };
+    });
+    showToast(`Estabelecimento "${clean}" salvo.`);
+  };
+
+  const deleteSavedPlace = (id: string) => {
+    setData((prev) => ({
+      ...prev,
+      savedPlaces: (prev.savedPlaces ?? []).filter((p) => p.id !== id),
+    }));
+  };
+
   const addInvestment = (asset: Omit<InvestmentAsset, 'id'>) => {
     setData((prev) => ({
       ...prev,
@@ -815,6 +847,9 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         deleteOptionTrade,
         operationalCosts,
         setOperationalCosts,
+        savedPlaces,
+        addSavedPlace,
+        deleteSavedPlace,
         syncStatus,
         totalInvestmentsValue,
         totalNetWorth,

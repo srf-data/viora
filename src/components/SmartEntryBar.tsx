@@ -1,12 +1,15 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Bookmark,
   Calendar,
   Check,
+  Clock,
   CreditCard,
   FileSpreadsheet,
   Loader2,
   MapPin,
+  Navigation,
   Plus,
   Repeat,
   Sparkles,
@@ -42,6 +45,9 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
     addTransaction,
     addTransactionsBatch,
     addCategory,
+    savedPlaces,
+    addSavedPlace,
+    deleteSavedPlace,
     privacyMode,
   } = useFinance();
 
@@ -56,10 +62,39 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
   const [parseSource, setParseSource] = useState<'gemini' | 'local' | null>(null);
   const [fallbackHint, setFallbackHint] = useState<string | null>(null);
 
-  // Geolocation state (explicit user opt-in)
+  // Geolocation & Places picker state (always shows establishment name, never street address)
   const [locLoading, setLocLoading] = useState(false);
   const [nearbyMerchant, setNearbyMerchant] = useState<string | null>(null);
   const [locStatus, setLocStatus] = useState<string | null>(null);
+  const [placePickerOpen, setPlacePickerOpen] = useState(false);
+  const [customPlaceInput, setCustomPlaceInput] = useState('');
+
+  // Recent establishments extracted automatically from user transaction history
+  const recentPlaces = useMemo(() => {
+    const seen = new Set<string>(savedPlaces.map((p) => p.name.toLowerCase()));
+    const list: string[] = [];
+    for (const tx of transactions) {
+      const m = tx.merchant?.trim();
+      if (!m) continue;
+      const key = m.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        list.push(m);
+        if (list.length >= 6) break;
+      }
+    }
+    return list;
+  }, [transactions, savedPlaces]);
+
+  const applySelectedPlace = (placeName: string) => {
+    const clean = placeName.trim();
+    if (!clean) return;
+    setNearbyMerchant(clean);
+    setMMerchant(clean);
+    setParsedDrafts((prev) => prev.map((d) => ({ ...d, merchant: clean })));
+    setLocStatus(null);
+    setPlacePickerOpen(false);
+  };
 
   // Manual form state
   const [mType, setMType] = useState<TransactionType>('expense');
@@ -451,28 +486,186 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
           })}
         </div>
 
-        <button
-          type="button"
-          onClick={handleDetectLocation}
-          disabled={locLoading}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border transition-colors cursor-pointer"
-          style={{
-            backgroundColor: nearbyMerchant ? 'var(--accent-soft)' : 'var(--bg-card)',
-            borderColor: 'var(--border-subtle)',
-            color: nearbyMerchant ? 'var(--accent-secondary)' : 'var(--text-secondary)',
-          }}
-          title="Opcional: usar geolocalização para sugerir estabelecimento próximo"
-        >
-          {locLoading ? <Loader2 size={13} className="animate-spin" /> : <MapPin size={13} />}
-          {nearbyMerchant ? `Perto de: ${nearbyMerchant}` : 'Detectar local'}
-        </button>
-      </div>
+        <div className="relative">
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setPlacePickerOpen((v) => !v)}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border transition-colors cursor-pointer"
+              style={{
+                backgroundColor: nearbyMerchant ? 'var(--accent-soft)' : 'var(--bg-card)',
+                borderColor: placePickerOpen ? 'var(--accent-primary)' : 'var(--border-subtle)',
+                color: nearbyMerchant ? 'var(--accent-secondary)' : 'var(--text-secondary)',
+              }}
+              title="Escolher, detectar ou cadastrar estabelecimento"
+            >
+              {locLoading ? <Loader2 size={13} className="animate-spin" /> : <MapPin size={13} />}
+              <span className="max-w-[160px] truncate">{nearbyMerchant || 'Estabelecimento'}</span>
+            </button>
+            {nearbyMerchant && (
+              <button
+                type="button"
+                onClick={() => {
+                  setNearbyMerchant(null);
+                  setMMerchant('');
+                }}
+                className="p-1.5 rounded-lg border cursor-pointer hover:bg-[var(--bg-hover)]"
+                style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
+                title="Limpar estabelecimento"
+              >
+                <X size={12} />
+              </button>
+            )}
+          </div>
 
-      {locStatus && (
-        <p className="text-[11px] px-1" style={{ color: 'var(--text-muted)' }}>
-          {locStatus}
-        </p>
-      )}
+          {placePickerOpen && (
+            <div
+              className="absolute right-0 mt-2 z-50 w-[300px] sm:w-[320px] p-3.5 rounded-2xl border space-y-3 animate-fade-up"
+              style={{
+                backgroundColor: 'var(--bg-card)',
+                borderColor: 'var(--border-strong)',
+                boxShadow: 'var(--shadow-modal)',
+              }}
+            >
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold">Local / Estabelecimento</span>
+                <button
+                  type="button"
+                  onClick={handleDetectLocation}
+                  disabled={locLoading}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium cursor-pointer"
+                  style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent-secondary)' }}
+                >
+                  {locLoading ? <Loader2 size={11} className="animate-spin" /> : <Navigation size={11} />}
+                  Detectar GPS
+                </button>
+              </div>
+
+              {locStatus && (
+                <p className="text-[11px] leading-snug" style={{ color: 'var(--warning)' }}>
+                  {locStatus}
+                </p>
+              )}
+
+              {/* Manual input + Save preset */}
+              <div className="space-y-1.5">
+                <input
+                  type="text"
+                  value={customPlaceInput}
+                  onChange={(e) => setCustomPlaceInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && customPlaceInput.trim()) {
+                      e.preventDefault();
+                      applySelectedPlace(customPlaceInput);
+                      setCustomPlaceInput('');
+                    }
+                  }}
+                  placeholder="Nome do local (ex: Atacadão, Padaria...)"
+                  className="viora-input w-full px-3 py-1.5 text-xs"
+                />
+                <div className="flex items-center justify-end gap-1.5">
+                  <button
+                    type="button"
+                    disabled={!customPlaceInput.trim()}
+                    onClick={() => {
+                      addSavedPlace(customPlaceInput);
+                      applySelectedPlace(customPlaceInput);
+                      setCustomPlaceInput('');
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium border disabled:opacity-40 cursor-pointer"
+                    style={{
+                      backgroundColor: 'var(--bg-muted)',
+                      borderColor: 'var(--border-subtle)',
+                      color: 'var(--text-primary)',
+                    }}
+                  >
+                    <Bookmark size={11} /> Salvar favorito
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!customPlaceInput.trim()}
+                    onClick={() => {
+                      applySelectedPlace(customPlaceInput);
+                      setCustomPlaceInput('');
+                    }}
+                    className="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-white disabled:opacity-40 cursor-pointer"
+                    style={{ backgroundColor: 'var(--accent-primary)' }}
+                  >
+                    Usar agora
+                  </button>
+                </div>
+              </div>
+
+              {/* Saved Favorite Places */}
+              {savedPlaces.length > 0 && (
+                <div className="space-y-1.5 pt-2 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
+                  <div className="text-[10px] font-semibold uppercase tracking-wider flex items-center gap-1" style={{ color: 'var(--text-muted)' }}>
+                    <Bookmark size={10} /> Meus Estabelecimentos
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {savedPlaces.map((place) => (
+                      <div
+                        key={place.id}
+                        className="inline-flex items-center gap-1 pl-2.5 pr-1 py-1 rounded-lg text-[11px] border"
+                        style={{
+                          backgroundColor:
+                            nearbyMerchant === place.name ? 'var(--accent-soft)' : 'var(--bg-muted)',
+                          borderColor: 'var(--border-subtle)',
+                          color:
+                            nearbyMerchant === place.name ? 'var(--accent-secondary)' : 'var(--text-primary)',
+                        }}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => applySelectedPlace(place.name)}
+                          className="cursor-pointer font-medium"
+                        >
+                          {place.name}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => deleteSavedPlace(place.id)}
+                          className="p-0.5 rounded hover:bg-[var(--bg-hover)] cursor-pointer"
+                          style={{ color: 'var(--text-muted)' }}
+                          title="Remover favorito"
+                        >
+                          <X size={10} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Recent Places */}
+              {recentPlaces.length > 0 && (
+                <div className="space-y-1.5 pt-2 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
+                  <div className="text-[10px] font-semibold uppercase tracking-wider flex items-center gap-1" style={{ color: 'var(--text-muted)' }}>
+                    <Clock size={10} /> Recentes
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {recentPlaces.map((name) => (
+                      <button
+                        key={name}
+                        type="button"
+                        onClick={() => applySelectedPlace(name)}
+                        className="px-2.5 py-1 rounded-lg text-[11px] border cursor-pointer hover:border-[var(--accent-primary)] transition-colors"
+                        style={{
+                          backgroundColor: 'var(--bg-card-elevated)',
+                          borderColor: 'var(--border-subtle)',
+                          color: 'var(--text-secondary)',
+                        }}
+                      >
+                        {name}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
 
       {/* MODE 1: SMART NATURAL LANGUAGE */}
       {mode === 'smart' && (
