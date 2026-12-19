@@ -85,6 +85,7 @@ interface FinanceContextValue {
 
   addTransaction: (tx: Omit<Transaction, 'id' | 'createdAt'>, installmentsCount?: number) => void;
   addTransactionsBatch: (txs: Array<Omit<Transaction, 'id' | 'createdAt'>>) => void;
+  updateTransaction: (id: string, patch: Partial<Omit<Transaction, 'id' | 'createdAt'>>) => void;
   deleteTransaction: (id: string) => void;
   duplicateTransaction: (id: string) => void;
   toggleTransactionStatus: (id: string) => void;
@@ -452,6 +453,31 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       return { ...prev, transactions: [...created, ...prev.transactions] };
     });
     showToast(`${created.length} movimentações registradas com sucesso.`, true);
+  };
+
+  const updateTransaction = (
+    id: string,
+    patch: Partial<Omit<Transaction, 'id' | 'createdAt'>>
+  ) => {
+    setData((prev) => {
+      pushUndo(prev.transactions);
+      return {
+        ...prev,
+        transactions: prev.transactions.map((t) =>
+          t.id === id
+            ? {
+                ...t,
+                ...patch,
+                amount:
+                  patch.amount !== undefined
+                    ? Math.round(Math.max(0, patch.amount) * 100) / 100
+                    : t.amount,
+              }
+            : t
+        ),
+      };
+    });
+    showToast('Movimentação atualizada.', true);
   };
 
   const deleteTransaction = (id: string) => {
@@ -1469,6 +1495,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         goals: data.goals,
         addTransaction,
         addTransactionsBatch,
+        updateTransaction,
         deleteTransaction,
         duplicateTransaction,
         toggleTransactionStatus,

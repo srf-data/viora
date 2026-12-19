@@ -1,7 +1,9 @@
-import React, { useMemo, useState } from 'react';
-import { ArrowDown, ArrowUp, ArrowUpDown, Copy, Plus, Search, Trash2 } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { ArrowDown, ArrowUp, ArrowUpDown, Copy, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 import { useFinance } from '../store/financeStore';
+import { VioraDatePicker } from '../components/ui/VioraDatePicker';
 import { VioraSelect } from '../components/ui/VioraSelect';
+import { PaymentMethod, Transaction, TransactionType } from '../types/finance';
 import { formatBRL, formatDateBR } from '../utils/formatters';
 
 interface TransactionsPageProps {
@@ -18,6 +20,7 @@ export const TransactionsPage: React.FC<TransactionsPageProps> = ({ onOpenQuickE
     cards,
     privacyMode,
     toggleTransactionStatus,
+    updateTransaction,
     duplicateTransaction,
     deleteTransaction,
   } = useFinance();
@@ -27,6 +30,81 @@ export const TransactionsPage: React.FC<TransactionsPageProps> = ({ onOpenQuickE
   const [catFilter, setCatFilter] = useState('all');
   const [sortKey, setSortKey] = useState<SortKey>('date');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
+
+  // Edit transaction modal state
+  const [editingTx, setEditingTx] = useState<Transaction | null>(null);
+  const [eType, setEType] = useState<TransactionType>('expense');
+  const [eDesc, setEDesc] = useState('');
+  const [eAmount, setEAmount] = useState('');
+  const [eDate, setEDate] = useState('');
+  const [eCategoryId, setECategoryId] = useState('');
+  const [eSubcategory, setESubcategory] = useState('');
+  const [ePaymentMethod, setEPaymentMethod] = useState<PaymentMethod>('pix');
+  const [eAccountId, setEAccountId] = useState('');
+  const [eCardId, setECardId] = useState('');
+  const [eStatus, setEStatus] = useState<'completed' | 'pending'>('completed');
+  const [eMerchant, setEMerchant] = useState('');
+  const [eTags, setETags] = useState('');
+  const [eNotes, setENotes] = useState('');
+
+  useEffect(() => {
+    if (!editingTx) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setEditingTx(null);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [editingTx]);
+
+  const openEditModal = (tx: Transaction) => {
+    setEditingTx(tx);
+    setEType(tx.type);
+    setEDesc(tx.description);
+    setEAmount(String(tx.amount.toFixed(2)).replace('.', ','));
+    setEDate(tx.date);
+    setECategoryId(tx.categoryId);
+    setESubcategory(tx.subcategory ?? '');
+    setEPaymentMethod(tx.paymentMethod);
+    setEAccountId(tx.accountId ?? accounts[0]?.id ?? '');
+    setECardId(tx.cardId ?? '');
+    setEStatus(tx.status);
+    setEMerchant(tx.merchant ?? '');
+    setETags((tx.tags ?? []).join(', '));
+    setENotes(tx.notes ?? '');
+  };
+
+  const handleSaveEdit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingTx || !eDesc.trim()) return;
+    const cleaned = eAmount.replace(/[R$\s]/g, '').trim();
+    const parsedAmount =
+      cleaned.includes(',') && cleaned.includes('.')
+        ? parseFloat(cleaned.replace(/\./g, '').replace(',', '.')) || 0
+        : parseFloat(cleaned.replace(',', '.')) || 0;
+    if (parsedAmount <= 0) return;
+
+    const tagsArray = eTags
+      .split(',')
+      .map((s) => s.trim().replace(/^#/, ''))
+      .filter(Boolean);
+
+    updateTransaction(editingTx.id, {
+      type: eType,
+      description: eDesc.trim(),
+      amount: parsedAmount,
+      date: eDate || editingTx.date,
+      categoryId: eCategoryId || editingTx.categoryId,
+      subcategory: eSubcategory.trim() || undefined,
+      paymentMethod: ePaymentMethod,
+      accountId: eAccountId || undefined,
+      cardId: ePaymentMethod === 'credit' ? eCardId || undefined : undefined,
+      status: eStatus,
+      merchant: eMerchant.trim() || undefined,
+      tags: tagsArray,
+      notes: eNotes.trim() || undefined,
+    });
+    setEditingTx(null);
+  };
 
   const toggleSort = (key: SortKey) => {
     if (sortKey === key) {
@@ -256,6 +334,14 @@ export const TransactionsPage: React.FC<TransactionsPageProps> = ({ onOpenQuickE
 
                       <div className="flex items-center gap-1">
                         <button
+                          onClick={() => openEditModal(tx)}
+                          className="p-1.5 rounded-lg hover:bg-[var(--bg-muted)] cursor-pointer"
+                          style={{ color: 'var(--accent-secondary)' }}
+                          title="Editar"
+                        >
+                          <Pencil size={13} strokeWidth={1.6} />
+                        </button>
+                        <button
                           onClick={() => duplicateTransaction(tx.id)}
                           className="p-1.5 rounded-lg hover:bg-[var(--bg-muted)] cursor-pointer"
                           style={{ color: 'var(--text-muted)' }}
@@ -398,6 +484,14 @@ export const TransactionsPage: React.FC<TransactionsPageProps> = ({ onOpenQuickE
                         </td>
                         <td className="py-3 pl-3 text-right whitespace-nowrap">
                           <button
+                            onClick={() => openEditModal(tx)}
+                            className="p-1.5 rounded-lg hover:bg-[var(--bg-muted)] cursor-pointer"
+                            style={{ color: 'var(--accent-secondary)' }}
+                            title="Editar"
+                          >
+                            <Pencil size={13} strokeWidth={1.6} />
+                          </button>
+                          <button
                             onClick={() => duplicateTransaction(tx.id)}
                             className="p-1.5 rounded-lg hover:bg-[var(--bg-muted)] cursor-pointer"
                             style={{ color: 'var(--text-muted)' }}
@@ -423,6 +517,230 @@ export const TransactionsPage: React.FC<TransactionsPageProps> = ({ onOpenQuickE
           </>
         )}
       </div>
+
+      {/* Edit Transaction Modal */}
+      {editingTx && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
+          onClick={() => setEditingTx(null)}
+        >
+          <form
+            onSubmit={handleSaveEdit}
+            className="w-full max-w-lg max-h-[90vh] overflow-y-auto viora-card p-5 sm:p-6 space-y-4 animate-fade-up"
+            style={{ boxShadow: 'var(--shadow-modal)' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-display text-base font-bold">Editar Movimentação</h3>
+              <button
+                type="button"
+                onClick={() => setEditingTx(null)}
+                className="p-1.5 rounded-lg hover:bg-[var(--bg-muted)] cursor-pointer"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div className="space-y-1">
+                <label className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                  Tipo
+                </label>
+                <VioraSelect
+                  value={eType}
+                  onChange={(v) => setEType(v as TransactionType)}
+                  options={[
+                    { value: 'expense', label: 'Despesa', colorDot: '#f87171' },
+                    { value: 'income', label: 'Receita', colorDot: '#34d399' },
+                    { value: 'transfer', label: 'Transferência', colorDot: '#a78bfa' },
+                    { value: 'invoice_payment', label: 'Pag. Fatura', colorDot: '#8b5cf6' },
+                  ]}
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                  Valor (R$)
+                </label>
+                <input
+                  required
+                  type="text"
+                  value={eAmount}
+                  onChange={(e) => setEAmount(e.target.value)}
+                  className="viora-input w-full px-3 py-2 text-xs tabular-nums"
+                  placeholder="Ex: 150,00"
+                />
+              </div>
+
+              <div className="sm:col-span-2 space-y-1">
+                <label className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                  Descrição
+                </label>
+                <input
+                  required
+                  type="text"
+                  value={eDesc}
+                  onChange={(e) => setEDesc(e.target.value)}
+                  className="viora-input w-full px-3 py-2 text-xs"
+                  placeholder="Ex: Supermercado, Salário..."
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                  Data
+                </label>
+                <VioraDatePicker value={eDate} onChange={setEDate} clearable={false} />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                  Status
+                </label>
+                <VioraSelect
+                  value={eStatus}
+                  onChange={(v) => setEStatus(v as 'completed' | 'pending')}
+                  options={[
+                    { value: 'completed', label: 'Pago / Efetivado', colorDot: '#34d399' },
+                    { value: 'pending', label: 'Pendente', colorDot: '#f59e0b' },
+                  ]}
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                  Categoria
+                </label>
+                <VioraSelect
+                  value={eCategoryId}
+                  onChange={setECategoryId}
+                  options={categories
+                    .filter((c) =>
+                      eType === 'income' ? c.type === 'income' : eType === 'expense' ? c.type === 'expense' : true
+                    )
+                    .map((c) => ({
+                      value: c.id,
+                      label: c.name,
+                      colorDot: c.color,
+                    }))}
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                  Subcategoria
+                </label>
+                <input
+                  type="text"
+                  value={eSubcategory}
+                  onChange={(e) => setESubcategory(e.target.value)}
+                  className="viora-input w-full px-3 py-2 text-xs"
+                  placeholder="Opcional"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                  Forma de pagamento
+                </label>
+                <VioraSelect
+                  value={ePaymentMethod}
+                  onChange={(v) => setEPaymentMethod(v as PaymentMethod)}
+                  options={[
+                    { value: 'pix', label: 'PIX' },
+                    { value: 'debit', label: 'Débito' },
+                    { value: 'credit', label: 'Cartão de Crédito' },
+                    { value: 'transfer', label: 'Transferência' },
+                    { value: 'boleto', label: 'Boleto' },
+                    { value: 'cash', label: 'Dinheiro' },
+                  ]}
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                  {ePaymentMethod === 'credit' && cards.length > 0 ? 'Cartão' : 'Conta bancária'}
+                </label>
+                {ePaymentMethod === 'credit' && cards.length > 0 ? (
+                  <VioraSelect
+                    value={eCardId || cards[0].id}
+                    onChange={setECardId}
+                    options={cards.map((c) => ({ value: c.id, label: c.name }))}
+                  />
+                ) : (
+                  <VioraSelect
+                    value={eAccountId}
+                    onChange={setEAccountId}
+                    options={accounts.map((a) => ({
+                      value: a.id,
+                      label: a.name,
+                      colorDot: a.color,
+                    }))}
+                  />
+                )}
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                  Estabelecimento
+                </label>
+                <input
+                  type="text"
+                  value={eMerchant}
+                  onChange={(e) => setEMerchant(e.target.value)}
+                  className="viora-input w-full px-3 py-2 text-xs"
+                  placeholder="Ex: Zaffari, Uber..."
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                  Tags (separadas por vírgula)
+                </label>
+                <input
+                  type="text"
+                  value={eTags}
+                  onChange={(e) => setETags(e.target.value)}
+                  className="viora-input w-full px-3 py-2 text-xs"
+                  placeholder="Ex: mercado, casa"
+                />
+              </div>
+
+              <div className="sm:col-span-2 space-y-1">
+                <label className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                  Observações
+                </label>
+                <input
+                  type="text"
+                  value={eNotes}
+                  onChange={(e) => setENotes(e.target.value)}
+                  className="viora-input w-full px-3 py-2 text-xs"
+                  placeholder="Detalhes ou anotações..."
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditingTx(null)}
+                className="px-3.5 py-2 rounded-xl text-xs cursor-pointer hover:bg-[var(--bg-muted)]"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-xl text-xs font-semibold text-white cursor-pointer hover:opacity-95"
+                style={{ backgroundColor: 'var(--accent-primary)' }}
+              >
+                Salvar alterações
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 };
