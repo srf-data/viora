@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Info,
   Layers,
@@ -95,6 +95,9 @@ export const InvestmentsPage: React.FC = () => {
 
   // Add asset form
   const [fTicker, setFTicker] = useState('');
+  const [fCaixinhaName, setFCaixinhaName] = useState('');
+  const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null);
+  const caixinhaNameRef = useRef<HTMLInputElement>(null);
   const [fClass, setFClass] = useState<AssetClass>('renda_fixa');
   const [fSector, setFSector] = useState('');
   const [fBroker, setFBroker] = useState('');
@@ -227,7 +230,9 @@ export const InvestmentsPage: React.FC = () => {
 
   const handleCreateAsset = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!fTicker.trim()) return;
+    const customCaixinha = fClass === 'renda_fixa' ? fCaixinhaName.trim() : '';
+    const finalTicker = customCaixinha || fTicker.trim();
+    if (!finalTicker) return;
     const qtyNum = parseFloat(fQty.replace(',', '.')) || 1;
     const cdiNum = fClass === 'renda_fixa' ? parseFloat(fCdiPct.replace(',', '.')) || undefined : undefined;
 
@@ -260,10 +265,14 @@ export const InvestmentsPage: React.FC = () => {
         ? computeCdiMonthlyYield(qtyNum * cur, cdiAnnual, cdiNum)
         : parseFloat(fMonthlyInc.replace(',', '.')) || 0;
 
+    const finalSector = customCaixinha
+      ? (fSector.trim() || fTicker.trim() || 'Caixinha / CDI')
+      : (fSector.trim() || (cdiNum ? 'Caixinha / CDI' : undefined));
+
     addInvestment({
       assetClass: fClass,
-      ticker: fTicker.trim(),
-      sector: fSector.trim() || (cdiNum ? 'Caixinha / CDI' : undefined),
+      ticker: finalTicker,
+      sector: finalSector,
       broker: fBroker.trim() || undefined,
       quantity: qtyNum,
       averagePrice: avg,
@@ -275,6 +284,8 @@ export const InvestmentsPage: React.FC = () => {
       monthlyIncome: autoInc,
     });
     setFTicker('');
+    setFCaixinhaName('');
+    setSelectedPresetId(null);
     setFSector('');
     setFAvgPrice('');
     setFCurPrice('');
@@ -360,32 +371,83 @@ export const InvestmentsPage: React.FC = () => {
           </div>
 
           {fClass === 'renda_fixa' && (
-            <div className="space-y-1.5">
-              <span className="text-[11px] font-medium" style={{ color: 'var(--text-muted)' }}>
-                Atalhos rápidos de Caixinhas & CDBs por banco:
-              </span>
-              <div className="flex flex-wrap gap-1.5">
-                {BANK_CAIXINHA_PRESETS.map((preset) => (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    onClick={() => {
-                      setFTicker(`${preset.productName} (${preset.defaultCdiPct}% CDI)`);
-                      setFBroker(preset.bank);
-                      setFSector('Caixinha / CDI');
-                      setFQty('1');
-                      setFCdiPct(String(preset.defaultCdiPct));
-                    }}
-                    className="px-2.5 py-1 rounded-lg text-[11px] border transition-colors cursor-pointer hover:border-[var(--accent-primary)]"
-                    style={{
-                      backgroundColor: 'var(--bg-muted)',
-                      borderColor: 'var(--border-subtle)',
-                      color: 'var(--text-secondary)',
-                    }}
-                  >
-                    {preset.bank} · {preset.defaultCdiPct}% CDI
-                  </button>
-                ))}
+            <div className="space-y-3">
+              <div className="space-y-1.5">
+                <span className="text-[11px] font-medium" style={{ color: 'var(--text-muted)' }}>
+                  Atalhos rápidos de Caixinhas & CDBs por banco:
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {BANK_CAIXINHA_PRESETS.map((preset) => {
+                    const isSelected = selectedPresetId === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedPresetId(preset.id);
+                          setFTicker(`${preset.productName} (${preset.defaultCdiPct}% CDI)`);
+                          setFBroker(preset.bank);
+                          setFSector(preset.productName);
+                          setFQty('1');
+                          setFCdiPct(String(preset.defaultCdiPct));
+                          setTimeout(() => caixinhaNameRef.current?.focus(), 0);
+                        }}
+                        className="px-2.5 py-1 rounded-lg text-[11px] border transition-colors cursor-pointer hover:border-[var(--accent-primary)]"
+                        style={{
+                          backgroundColor: isSelected ? 'var(--accent-soft)' : 'var(--bg-muted)',
+                          borderColor: isSelected ? 'var(--accent-primary)' : 'var(--border-subtle)',
+                          color: isSelected ? 'var(--accent-secondary)' : 'var(--text-secondary)',
+                          fontWeight: isSelected ? 600 : 400,
+                        }}
+                      >
+                        {preset.bank} · {preset.defaultCdiPct}% CDI
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div
+                className="p-3 rounded-xl border space-y-2"
+                style={{ backgroundColor: 'var(--bg-muted)', borderColor: 'var(--border-subtle)' }}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-[11px] font-semibold" style={{ color: 'var(--text-primary)' }}>
+                    Nome / objetivo da caixinha <span className="font-normal" style={{ color: 'var(--text-muted)' }}>(opcional — ideal para separar várias caixinhas no mesmo banco)</span>
+                  </label>
+                </div>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    ref={caixinhaNameRef}
+                    type="text"
+                    value={fCaixinhaName}
+                    onChange={(e) => setFCaixinhaName(e.target.value)}
+                    placeholder="Ex: Reserva de Emergência, Viagem Europa, Carro Novo, Troca de Notebook..."
+                    className="viora-input flex-1 px-3 py-2 text-xs"
+                  />
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {['Reserva de Emergência', 'Viagem', 'Carro Novo', 'Casa Própria', 'Férias', 'Curto Prazo'].map(
+                    (goalLabel) => {
+                      const activeGoal = fCaixinhaName === goalLabel;
+                      return (
+                        <button
+                          key={goalLabel}
+                          type="button"
+                          onClick={() => setFCaixinhaName(goalLabel)}
+                          className="px-2 py-0.5 rounded-md text-[10.5px] border transition-colors cursor-pointer"
+                          style={{
+                            backgroundColor: activeGoal ? 'var(--accent-soft)' : 'var(--bg-card)',
+                            borderColor: activeGoal ? 'var(--accent-primary)' : 'var(--border-subtle)',
+                            color: activeGoal ? 'var(--accent-secondary)' : 'var(--text-muted)',
+                          }}
+                        >
+                          {goalLabel}
+                        </button>
+                      );
+                    }
+                  )}
+                </div>
               </div>
             </div>
           )}
@@ -401,10 +463,14 @@ export const InvestmentsPage: React.FC = () => {
               }))}
             />
             <input
-              required
+              required={!(fClass === 'renda_fixa' && fCaixinhaName.trim().length > 0)}
               value={fTicker}
               onChange={(e) => setFTicker(e.target.value)}
-              placeholder="Ativo / Ticker (ex: Caixinha Nubank, PETR4, BTC)"
+              placeholder={
+                fClass === 'renda_fixa'
+                  ? 'Produto (ex: Caixinha Nubank, CDB Itaú, Tesouro Selic)'
+                  : 'Ativo / Ticker (ex: PETR4, HGLG11, BTC)'
+              }
               className="viora-input px-3 py-2 text-xs"
             />
             <input
