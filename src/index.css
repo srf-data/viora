@@ -25,6 +25,7 @@
   --expense-soft: rgba(244, 63, 94, 0.12);
   --warning: #f59e0b;
   --warning-soft: rgba(245, 158, 11, 0.12);
+  --chart-cursor: rgba(124, 58, 237, 0.055);
   --shadow-card: 0 1px 2px rgba(23, 19, 38, 0.04), 0 6px 20px -8px rgba(88, 63, 150, 0.08);
   --shadow-modal: 0 24px 64px -16px rgba(18, 14, 34, 0.25);
 }
@@ -52,6 +53,7 @@
   --expense-soft: rgba(251, 113, 133, 0.13);
   --warning: #fbbf24;
   --warning-soft: rgba(251, 191, 36, 0.14);
+  --chart-cursor: rgba(167, 139, 250, 0.08);
   --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.03) inset, 0 8px 24px -12px rgba(0, 0, 0, 0.55);
   --shadow-modal: 0 28px 72px -12px rgba(0, 0, 0, 0.72);
 }
@@ -223,6 +225,11 @@ input[type='number'] {
 }
 .recharts-tooltip-item {
   color: var(--text-primary) !important;
+}
+.recharts-tooltip-cursor {
+  fill: var(--chart-cursor) !important;
+  rx: 10px;
+  ry: 10px;
 }
 
 .tabular-nums {
