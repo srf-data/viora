@@ -1463,12 +1463,14 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const getCardCurrentInvoice = (cardId: string): number => {
     const now = new Date();
     const ym = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const card = data.cards.find((c) => c.id === cardId);
+    const isCreditCard = card?.kind === 'credit';
     return data.transactions
       .filter(
         (t) =>
           t.cardId === cardId &&
           t.type === 'expense' &&
-          t.paymentMethod === 'credit' &&
+          (t.paymentMethod === 'credit' || isCreditCard) &&
           t.date.startsWith(ym)
       )
       .reduce((sum, t) => sum + t.amount, 0);
@@ -1477,6 +1479,8 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const getCardNextInvoices = (cardId: string) => {
     const monthsPt = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
     const now = new Date();
+    const card = data.cards.find((c) => c.id === cardId);
+    const isCreditCard = card?.kind === 'credit';
     const list: Array<{ monthLabel: string; amount: number }> = [];
     for (let i = 0; i < 4; i++) {
       const target = new Date(now.getFullYear(), now.getMonth() + i, 1);
@@ -1486,7 +1490,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
           (t) =>
             t.cardId === cardId &&
             t.type === 'expense' &&
-            t.paymentMethod === 'credit' &&
+            (t.paymentMethod === 'credit' || isCreditCard) &&
             t.date.startsWith(ym)
         )
         .reduce((sum, t) => sum + t.amount, 0);

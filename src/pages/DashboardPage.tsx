@@ -311,7 +311,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
 
     // 1. Non-credit pending expenses (boletos, contas fixas, etc.)
     for (const t of transactions) {
-      if (t.type !== 'expense' || t.status !== 'pending' || t.paymentMethod === 'credit') continue;
+      const linkedCard = t.cardId ? cards.find((c) => c.id === t.cardId) : undefined;
+      const isCreditExpense = t.paymentMethod === 'credit' || linkedCard?.kind === 'credit';
+      if (t.type !== 'expense' || t.status !== 'pending' || isCreditExpense) continue;
       items.push({
         id: t.id,
         kind: 'bill',
@@ -336,9 +338,12 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
     >();
 
     for (const t of transactions) {
-      if (t.type !== 'expense' || t.paymentMethod !== 'credit') continue;
+      if (t.type !== 'expense') continue;
+      const linkedCard = t.cardId ? cards.find((c) => c.id === t.cardId) : undefined;
+      const isCreditExpense = t.paymentMethod === 'credit' || linkedCard?.kind === 'credit';
+      if (!isCreditExpense) continue;
       const card =
-        cards.find((c) => c.id === t.cardId) ?? (cards.length === 1 ? cards[0] : undefined);
+        linkedCard ?? (cards.length === 1 ? cards[0] : undefined);
       if (!card) {
         if (t.status === 'pending') {
           items.push({
