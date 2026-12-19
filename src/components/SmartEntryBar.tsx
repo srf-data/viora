@@ -469,6 +469,7 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
         amount: r.amount,
         type: r.type,
         categoryId: r.categoryId || (r.type === 'income' ? 'cat_rec_ativa' : 'cat_diversos'),
+        subcategory: r.subcategory,
         date: r.date,
         status: 'completed',
         paymentMethod: 'debit',

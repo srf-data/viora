@@ -8,6 +8,8 @@ export interface ImportedRowPreview {
   description: string;
   amount: number;
   type: 'income' | 'expense';
+  categoryId?: string;
+  subcategory?: string;
   isPossibleDuplicate: boolean;
   selected: boolean;
 }
@@ -79,7 +81,14 @@ function buildExistingCountMap(existing: Transaction[]): Map<string, number> {
  * detectadas com precisão e desmarcadas automaticamente.
  */
 function markDuplicatesWithCounts(
-  rawRows: Array<{ date: string; description: string; amount: number; type: 'income' | 'expense' }>,
+  rawRows: Array<{
+    date: string;
+    description: string;
+    amount: number;
+    type: 'income' | 'expense';
+    categoryId?: string;
+    subcategory?: string;
+  }>,
   existing: Transaction[]
 ): ImportedRowPreview[] {
   const remainingExisting = buildExistingCountMap(existing);
@@ -112,10 +121,173 @@ function markDuplicatesWithCounts(
       description: row.description,
       amount: row.amount,
       type: row.type,
+      categoryId: row.categoryId,
+      subcategory: row.subcategory,
       isPossibleDuplicate: isDup,
       selected: !isDup,
     };
   });
+}
+
+const PT_MONTH_INDEX: Record<string, number> = {
+  janeiro: 1,
+  fevereiro: 2,
+  marco: 3,
+  abril: 4,
+  maio: 5,
+  junho: 6,
+  julho: 7,
+  agosto: 8,
+  setembro: 9,
+  outubro: 10,
+  novembro: 11,
+  dezembro: 12,
+};
+
+const EXCEL_EXPENSE_CATEGORY_HEADERS: Record<string, string> = {
+  moradia: 'cat_moradia',
+  alimentacao: 'cat_alimentacao',
+  transporte: 'cat_transporte',
+  educacao: 'cat_educacao',
+  saudebeleza: 'cat_saude',
+  lazer: 'cat_lazer',
+  vestuario: 'cat_vestuario',
+  outrosgastos: 'cat_outros',
+  pet: 'cat_pet',
+  diversos: 'cat_diversos',
+};
+
+/**
+ * Parser dedicado para a planilha financeira pessoal com aba "CONTROLE FINANCEIRO PESSOAL"
+ * (matriz mensal PREVISTO | REALIZADO de Janeiro a Dezembro).
+ */
+function parsePersonalControlWorkbook(
+  workbook: XLSX.WorkBook,
+  existingTransactions: Transaction[]
+): ImportedRowPreview[] | null {
+  const sheetName = workbook.SheetNames.find(
+    (n) => normalizeTextKey(n) === 'controlefinanceiropessoal'
+  );
+  if (!sheetName) return null;
+
+  const ws = workbook.Sheets[sheetName];
+  const matrix = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, defval: '' });
+  const year = new Date().getFullYear();
+
+  const rawRows: Array<{
+    date: string;
+    description: string;
+    amount: number;
+    type: 'income' | 'expense';
+    categoryId?: string;
+    subcategory?: string;
+  }> = [];
+
+  // Map column index -> month number (1..12) for REALIZADO columns
+  let currentMonthCols: Array<{ col: number; month: number }> = [];
+  let section: 'none' | 'income_active' | 'income_passive' | 'expense' = 'none';
+  let currentExpenseCatId = 'cat_diversos';
+
+  for (let r = 0; r < matrix.length; r++) {
+    const row = matrix[r];
+    if (!Array.isArray(row) || row.length === 0) continue;
+
+    // Find first non-empty label in column 0 or 1
+    const labelRaw = String(row[0] || row[1] || '').trim();
+    const labelKey = normalizeTextKey(labelRaw);
+
+    // Stop at RESUMO DESPESAS (avoid double-counting the summary table below row 136)
+    if (labelKey.startsWith('resumodespesas')) break;
+
+    if (labelKey === 'receitas') {
+      section = 'income_active';
+      continue;
+    }
+    if (labelKey === 'fonteativa') {
+      section = 'income_active';
+      // Also map REALIZADO columns from this header row + month row above
+      const monthRow = matrix[r - 1] ?? [];
+      currentMonthCols = [];
+      let lastMonth = 0;
+      for (let c = 0; c < Math.max(row.length, monthRow.length); c++) {
+        const mKey = normalizeTextKey(String(monthRow[c] ?? ''));
+        if (PT_MONTH_INDEX[mKey]) lastMonth = PT_MONTH_INDEX[mKey];
+        const hKey = normalizeTextKey(String(row[c] ?? ''));
+        if (hKey === 'realizado' && lastMonth > 0) {
+          currentMonthCols.push({ col: c, month: lastMonth });
+        }
+      }
+      continue;
+    }
+    if (labelKey === 'fontepassiva') {
+      section = 'income_passive';
+      continue;
+    }
+    if (labelKey === 'despesas') {
+      section = 'expense';
+      continue;
+    }
+    if (labelKey === 'origem' && section === 'expense') {
+      const monthRow = matrix[r - 1] ?? [];
+      currentMonthCols = [];
+      let lastMonth = 0;
+      for (let c = 0; c < Math.max(row.length, monthRow.length); c++) {
+        const mKey = normalizeTextKey(String(monthRow[c] ?? ''));
+        if (PT_MONTH_INDEX[mKey]) lastMonth = PT_MONTH_INDEX[mKey];
+        const hKey = normalizeTextKey(String(row[c] ?? ''));
+        if (hKey === 'realizado' && lastMonth > 0) {
+          currentMonthCols.push({ col: c, month: lastMonth });
+        }
+      }
+      continue;
+    }
+
+    if (
+      !labelRaw ||
+      section === 'none' ||
+      currentMonthCols.length === 0 ||
+      labelKey === 'total' ||
+      labelKey === 'totalgeral' ||
+      labelKey.startsWith('evolucao') ||
+      labelKey === 'projetado' ||
+      labelKey === 'realizado'
+    ) {
+      continue;
+    }
+
+    // Detect expense category group header rows (Moradia, Alimentação, etc.) - skip their subtotal row!
+    if (section === 'expense') {
+      const matchedCat = Object.entries(EXCEL_EXPENSE_CATEGORY_HEADERS).find(([k]) =>
+        labelKey.startsWith(k)
+      );
+      if (matchedCat) {
+        currentExpenseCatId = matchedCat[1];
+        continue; // Category header row contains sum of subcategories -> skip to prevent double counting
+      }
+    }
+
+    // Extract REALIZADO values for each month
+    for (const { col, month } of currentMonthCols) {
+      const val = parseNumericValue(row[col]);
+      if (val <= 0) continue;
+      const isoDate = `${year}-${String(month).padStart(2, '0')}-15`;
+      rawRows.push({
+        date: isoDate,
+        description: labelRaw,
+        amount: Math.round(val * 100) / 100,
+        type: section === 'expense' ? 'expense' : 'income',
+        categoryId:
+          section === 'expense'
+            ? currentExpenseCatId
+            : section === 'income_passive'
+            ? 'cat_rec_passiva'
+            : 'cat_rec_ativa',
+        subcategory: labelRaw,
+      });
+    }
+  }
+
+  return markDuplicatesWithCounts(rawRows, existingTransactions);
 }
 
 export async function parseStatementFile(
@@ -154,6 +326,13 @@ export async function parseStatementFile(
   // CSV or Excel (.xlsx / .xls)
   const buffer = await file.arrayBuffer();
   const workbook = XLSX.read(buffer, { type: 'array', cellDates: true });
+
+  // First check if this is the user's structured Personal Control Excel workbook
+  const personalRows = parsePersonalControlWorkbook(workbook, existingTransactions);
+  if (personalRows && personalRows.length > 0) {
+    return personalRows;
+  }
+
   const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
   const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(firstSheet, { defval: '' });
 

@@ -20,6 +20,7 @@ interface AuthResult {
   ok: boolean;
   error?: string;
   info?: string;
+  needsEmailVerification?: boolean;
 }
 
 interface AuthContextValue {
@@ -28,6 +29,8 @@ interface AuthContextValue {
   isCloudMode: boolean;
   login: (email: string, password: string) => Promise<AuthResult>;
   register: (name: string, email: string, password: string) => Promise<AuthResult>;
+  verifyEmailToken: (email: string, token: string) => Promise<AuthResult>;
+  resendVerificationEmail: (email: string) => Promise<AuthResult>;
   enterDemo: () => void;
   logout: () => Promise<void>;
   getAccessToken: () => Promise<string | null>;
@@ -148,7 +151,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (data.user && !data.session) {
         return {
           ok: true,
-          info: 'Conta criada! Verifique seu e-mail para confirmar o cadastro antes de entrar.',
+          needsEmailVerification: true,
+          info: 'Enviamos um código de verificação para o seu e-mail. Digite-o abaixo para ativar sua conta.',
         };
       }
       return { ok: true };
@@ -175,6 +179,41 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return { ok: true };
   };
 
+  const verifyEmailToken = async (email: string, token: string): Promise<AuthResult> => {
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanToken = token.trim();
+    if (!cleanToken || cleanToken.length < 6) {
+      return { ok: false, error: 'Digite o código de 6 dígitos enviado para seu e-mail.' };
+    }
+    if (!isSupabaseConfigured || !supabase) {
+      return { ok: false, error: 'Autenticação em nuvem não configurada.' };
+    }
+    const { error } = await supabase.auth.verifyOtp({
+      email: cleanEmail,
+      token: cleanToken,
+      type: 'signup',
+    });
+    if (error) {
+      return { ok: false, error: 'Código inválido ou expirado. Tente novamente ou reenvie o código.' };
+    }
+    return { ok: true };
+  };
+
+  const resendVerificationEmail = async (email: string): Promise<AuthResult> => {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!isSupabaseConfigured || !supabase) {
+      return { ok: false, error: 'Autenticação em nuvem não configurada.' };
+    }
+    const { error } = await supabase.auth.resend({
+      type: 'signup',
+      email: cleanEmail,
+    });
+    if (error) {
+      return { ok: false, error: error.message };
+    }
+    return { ok: true, info: 'Novo código enviado! Confira sua caixa de entrada e spam.' };
+  };
+
   const login = async (email: string, password: string): Promise<AuthResult> => {
     const cleanEmail = email.trim().toLowerCase();
 
@@ -184,7 +223,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         password,
       });
       if (error) {
-        return { ok: false, error: 'E-mail ou senha incorretos (ou e-mail ainda não confirmado).' };
+        const msg = error.message.toLowerCase();
+        if (msg.includes('email not confirmed')) {
+          return {
+            ok: false,
+            needsEmailVerification: true,
+            error: 'Seu e-mail ainda não foi confirmado. Digite o código que enviamos para seu e-mail.',
+          };
+        }
+        return { ok: false, error: 'E-mail ou senha incorretos.' };
       }
       return { ok: true };
     }
@@ -231,6 +278,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         isCloudMode: isSupabaseConfigured,
         login,
         register,
+        verifyEmailToken,
+        resendVerificationEmail,
         enterDemo,
         logout,
         getAccessToken,

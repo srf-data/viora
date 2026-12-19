@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Confirme seu e-mail — Viora</title>
+</head>
+<body style="margin:0;padding:0;background-color:#0d0b14;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#f4f1fc;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#0d0b14;padding:40px 16px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:480px;background-color:#161324;border:1px solid #251f3b;border-radius:20px;overflow:hidden;">
+          <tr>
+            <td style="padding:32px 32px 20px 32px;text-align:center;">
+              <div style="display:inline-block;background-color:#1d172e;border-radius:14px;padding:10px 16px;border:1px solid #372f56;">
+                <span style="font-size:22px;font-weight:800;letter-spacing:-0.5px;color:#f4f1fc;">viora</span><span style="font-size:24px;font-weight:800;color:#a78bfa;">.</span>
+              </div>
+              <p style="margin:10px 0 0 0;font-size:12px;color:#8b83a4;">
+                Sua vida financeira, em equilíbrio.
+              </p>
+            </td>
+          </tr>
+
+          <tr>
+            <td style="padding:8px 32px 28px 32px;text-align:center;">
+              <h1 style="margin:0 0 10px 0;font-size:20px;font-weight:700;color:#f4f1fc;">
+                Confirme seu endereço de e-mail
+              </h1>
+              <p style="margin:0 0 24px 0;font-size:14px;line-height:1.6;color:#aba2c7;">
+                Use o código de verificação abaixo no Viora para ativar sua conta com segurança:
+              </p>
+
+              <!-- Código OTP de 6 dígitos -->
+              <div style="background-color:#211c35;border:1px solid #372f56;border-radius:16px;padding:18px 20px;margin:0 auto 24px auto;">
+                <span style="font-size:32px;font-weight:800;letter-spacing:10px;color:#c4b5fd;font-family:'Courier New',monospace;">
+                  {{ .Token }}
+                </span>
+              </div>
+
+              <p style="margin:0 0 18px 0;font-size:12px;color:#8b83a4;">
+                Ou, se preferir, clique no botão abaixo para confirmar automaticamente:
+              </p>
+
+              <a href="{{ .ConfirmationURL }}" style="display:inline-block;background-color:#8b5cf6;color:#ffffff;text-decoration:none;font-size:13px;font-weight:600;padding:12px 26px;border-radius:12px;">
+                Confirmar minha conta
+              </a>
+            </td>
+          </tr>
+
+          <tr>
+            <td style="padding:18px 32px;border-top:1px solid #251f3b;text-align:center;">
+              <p style="margin:0;font-size:11px;color:#756b93;line-height:1.5;">
+                Se você não criou uma conta no Viora, pode ignorar este e-mail com segurança.
+              </p>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>

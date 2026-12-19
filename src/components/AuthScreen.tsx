@@ -5,14 +5,15 @@ import { useFinance } from '../store/financeStore';
 import { VioraLogo } from './VioraLogo';
 
 export const AuthScreen: React.FC = () => {
-  const { login, register, isCloudMode } = useAuth();
+  const { login, register, verifyEmailToken, resendVerificationEmail, isCloudMode } = useAuth();
   const { theme, toggleTheme } = useFinance();
 
-  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [mode, setMode] = useState<'login' | 'register' | 'verify'>('login');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [otpToken, setOtpToken] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -25,9 +26,17 @@ export const AuthScreen: React.FC = () => {
     setSubmitting(true);
 
     try {
-      if (mode === 'login') {
+      if (mode === 'verify') {
+        const res = await verifyEmailToken(email, otpToken);
+        if (!res.ok) setError(res.error ?? 'Código inválido.');
+      } else if (mode === 'login') {
         const res = await login(email, password);
-        if (!res.ok) setError(res.error ?? 'Erro ao entrar.');
+        if (!res.ok) {
+          setError(res.error ?? 'Erro ao entrar.');
+          if (res.needsEmailVerification) {
+            setMode('verify');
+          }
+        }
       } else {
         if (password !== confirmPassword) {
           setError('As senhas não coincidem.');
@@ -35,11 +44,27 @@ export const AuthScreen: React.FC = () => {
         }
         const res = await register(name, email, password);
         if (!res.ok) setError(res.error ?? 'Erro ao cadastrar.');
-        else if (res.info) {
+        else if (res.needsEmailVerification) {
+          setInfo(res.info ?? 'Digite o código enviado para seu e-mail.');
+          setMode('verify');
+        } else if (res.info) {
           setInfo(res.info);
           setMode('login');
         }
       }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleResend = async () => {
+    setError(null);
+    setInfo(null);
+    setSubmitting(true);
+    try {
+      const res = await resendVerificationEmail(email);
+      if (!res.ok) setError(res.error ?? 'Não foi possível reenviar.');
+      else if (res.info) setInfo(res.info);
     } finally {
       setSubmitting(false);
     }
@@ -174,10 +199,16 @@ export const AuthScreen: React.FC = () => {
 
             <div>
               <h2 className="font-display text-xl font-bold" style={{ color: 'var(--text-primary)' }}>
-                {mode === 'login' ? 'Bem-vindo de volta' : 'Crie sua conta no Viora'}
+                {mode === 'verify'
+                  ? 'Confirme seu e-mail'
+                  : mode === 'login'
+                  ? 'Bem-vindo de volta'
+                  : 'Crie sua conta no Viora'}
               </h2>
               <p className="text-xs mt-1" style={{ color: 'var(--text-secondary)' }}>
-                {mode === 'login'
+                {mode === 'verify'
+                  ? `Digite o código de 6 dígitos enviado para ${email || 'seu e-mail'}.`
+                  : mode === 'login'
                   ? 'Acesse seu painel financeiro com segurança.'
                   : 'Comece gratuitamente com sua conta pessoal isolada.'}
               </p>
@@ -210,6 +241,60 @@ export const AuthScreen: React.FC = () => {
             )}
 
             <form onSubmit={handleSubmit} className="space-y-4">
+              {mode === 'verify' ? (
+                <>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+                      Código de verificação (6 dígitos)
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={8}
+                      required
+                      autoFocus
+                      value={otpToken}
+                      onChange={(e) => setOtpToken(e.target.value.replace(/\D/g, ''))}
+                      placeholder="000000"
+                      className="viora-input w-full px-4 py-3 text-center font-display text-2xl font-bold tracking-[0.4em] tabular-nums"
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={submitting || otpToken.length < 6}
+                    className="w-full py-2.5 px-4 rounded-xl text-sm font-semibold text-white flex items-center justify-center gap-2 transition-opacity hover:opacity-95 disabled:opacity-55 cursor-pointer"
+                    style={{ backgroundColor: 'var(--accent-primary)' }}
+                  >
+                    {submitting ? <Loader2 size={16} className="animate-spin" /> : 'Confirmar código e entrar'}
+                  </button>
+
+                  <div className="flex items-center justify-between text-xs pt-1">
+                    <button
+                      type="button"
+                      onClick={handleResend}
+                      disabled={submitting}
+                      className="font-medium cursor-pointer hover:underline"
+                      style={{ color: 'var(--accent-secondary)' }}
+                    >
+                      Reenviar código
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMode('login');
+                        setError(null);
+                        setInfo(null);
+                      }}
+                      className="cursor-pointer hover:underline"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      Voltar ao login
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
               {mode === 'register' && (
                 <div className="space-y-1.5">
                   <label className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
@@ -323,6 +408,8 @@ export const AuthScreen: React.FC = () => {
                   </>
                 )}
               </button>
+                </>
+              )}
             </form>
 
             {isCloudMode && (
