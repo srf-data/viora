@@ -49,6 +49,44 @@ const NAV_ITEMS: Array<{
   { id: 'investments', label: 'Investimentos' },
 ];
 
+const VioraAiSparkIcon: React.FC<{ size?: number; className?: string }> = ({
+  size = 18,
+  className = '',
+}) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 28 28"
+    fill="none"
+    xmlns="http://www.w3.org/2000/svg"
+    className={`shrink-0 ${className}`}
+  >
+    <defs>
+      <linearGradient id="vioraAiStar" x1="4" y1="4" x2="24" y2="24" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stopColor="#F5D0FE" />
+        <stop offset="50%" stopColor="#C4B5FD" />
+        <stop offset="100%" stopColor="#9333EA" />
+      </linearGradient>
+    </defs>
+    {/* Main 4-point hollow star */}
+    <path
+      d="M12.5 5.5C12.9 10.2 14.3 11.6 19 12C14.3 12.4 12.9 13.8 12.5 18.5C12.1 13.8 10.7 12.4 6 12C10.7 11.6 12.1 10.2 12.5 5.5Z"
+      stroke="url(#vioraAiStar)"
+      strokeWidth="1.7"
+      strokeLinejoin="round"
+    />
+    {/* Secondary small sparkles */}
+    <path
+      d="M21 5.2L21.7 7.1L23.6 7.8L21.7 8.5L21 10.4L20.3 8.5L18.4 7.8L20.3 7.1L21 5.2Z"
+      fill="#D8B4FE"
+    />
+    <path
+      d="M18.2 16.5L18.7 17.8L20 18.3L18.7 18.8L18.2 20.1L17.7 18.8L16.4 18.3L17.7 17.8L18.2 16.5Z"
+      fill="#C4B5FD"
+    />
+  </svg>
+);
+
 const VioraShell: React.FC = () => {
   const { user, authLoading, logout } = useAuth();
   const {
@@ -310,14 +348,17 @@ const VioraShell: React.FC = () => {
               </kbd>
             </button>
 
-            {/* Smart AI Launch Button (compact, replaces full card) */}
+            {/* Smart AI Launch Button (header: custom Viora AI style, static without moving shadow) */}
             <button
               onClick={() => openQuickEntry('smart')}
-              className="group px-3.5 py-2 rounded-xl text-xs font-semibold text-white flex items-center gap-1.5 cursor-pointer hover:opacity-95 transition-all"
-              style={{ backgroundColor: 'var(--accent-primary)' }}
+              className="group px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl text-xs font-semibold text-white flex items-center gap-1.5 cursor-pointer transition-all hover:brightness-110 border"
+              style={{
+                background: 'linear-gradient(135deg, #2d1659 0%, #5b21b6 65%, #7c3aed 100%)',
+                borderColor: 'rgba(196, 181, 253, 0.35)',
+              }}
               title="Registro Inteligente com IA"
             >
-              <Sparkles size={14} strokeWidth={1.7} className="transition-transform duration-300 group-hover:rotate-12" />
+              <VioraAiSparkIcon size={16} className="transition-transform duration-300 group-hover:scale-110" />
               <span className="hidden sm:inline">Registro IA</span>
             </button>
 
@@ -353,7 +394,7 @@ const VioraShell: React.FC = () => {
             <div ref={profileMenuRef} className="relative">
               <button
                 onClick={() => setProfileMenuOpen((v) => !v)}
-                className="flex items-center gap-2 pl-1.5 pr-2.5 py-1 rounded-xl border cursor-pointer"
+                className="flex items-center sm:gap-2 p-1 sm:pl-1.5 sm:pr-2.5 sm:py-1 rounded-xl border cursor-pointer"
                 style={{
                   backgroundColor: 'var(--bg-card)',
                   borderColor: 'var(--border-subtle)',
@@ -464,18 +505,27 @@ const VioraShell: React.FC = () => {
             );
           })}
 
-          {/* Central Floating Smart AI Button */}
+          {/* Central Floating Smart AI Orb Button (round + animated glowing gradient halo) */}
           <div className="flex justify-center">
             <button
               onClick={() => openQuickEntry('smart')}
-              className="-mt-6 w-12 h-12 rounded-2xl text-white flex items-center justify-center shadow-lg cursor-pointer active:scale-95 transition-transform"
-              style={{
-                backgroundColor: 'var(--accent-primary)',
-                boxShadow: '0 8px 20px -4px rgba(139, 92, 246, 0.55)',
-              }}
+              className="relative -mt-7 w-14 h-14 rounded-full flex items-center justify-center cursor-pointer active:scale-95 transition-transform"
               aria-label="Registro Inteligente"
             >
-              <Sparkles size={20} strokeWidth={1.7} />
+              {/* Soft animated outer glow */}
+              <span className="viora-ai-orb-ring absolute -inset-1 rounded-full blur-[7px] opacity-75 pointer-events-none" />
+              {/* Crisp animated gradient ring */}
+              <span className="viora-ai-orb-ring absolute inset-0 rounded-full p-[2.5px] pointer-events-none" />
+              {/* Deep violet glass core */}
+              <span
+                className="relative z-10 w-[51px] h-[51px] rounded-full flex items-center justify-center"
+                style={{
+                  background: 'radial-gradient(circle at 30% 30%, #2e1860 0%, #160d2e 75%)',
+                  boxShadow: 'inset 0 1px 6px rgba(216, 180, 254, 0.25)',
+                }}
+              >
+                <VioraAiSparkIcon size={24} />
+              </span>
             </button>
           </div>
 

@@ -164,6 +164,28 @@ input[type='number'] {
 .viora-stagger-5 { animation: fadeSlideUp 320ms cubic-bezier(0.16, 1, 0.3, 1) 230ms both; }
 .viora-stagger-6 { animation: fadeSlideUp 320ms cubic-bezier(0.16, 1, 0.3, 1) 280ms both; }
 
+@keyframes vioraOrbSpin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+.viora-ai-orb-ring {
+  background: conic-gradient(
+    from 0deg,
+    #7c3aed,
+    #c084fc,
+    #e879f9,
+    #6366f1,
+    #8b5cf6,
+    #7c3aed
+  );
+  animation: vioraOrbSpin 4.5s linear infinite;
+}
+
 .viora-skeleton {
   background: linear-gradient(
     90deg,

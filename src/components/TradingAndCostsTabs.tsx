@@ -400,11 +400,16 @@ export const OperationalCostsTab: React.FC = () => {
   return (
     <div className="space-y-4">
       <div className="viora-card p-5 space-y-4">
-        <div className="flex items-center gap-2">
-          <Calculator size={16} style={{ color: 'var(--accent-secondary)' }} />
-          <div>
+        <div className="flex items-start gap-3">
+          <div
+            className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0 mt-0.5"
+            style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent-secondary)' }}
+          >
+            <Calculator size={16} strokeWidth={1.6} />
+          </div>
+          <div className="min-w-0">
             <h3 className="text-sm font-semibold">Rateio de Custos da Nota de Corretagem</h3>
-            <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+            <p className="text-[11px] mt-0.5 leading-relaxed" style={{ color: 'var(--text-muted)' }}>
               Informe as taxas da nota para ratear proporcionalmente o custo real de cada ativo (substitui a aba CUSTO DE OPERAÇÕES sem erros de divisão).
             </p>
           </div>
