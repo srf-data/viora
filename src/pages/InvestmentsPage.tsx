@@ -634,15 +634,15 @@ export const InvestmentsPage: React.FC = () => {
                 </p>
               ) : (
                 <>
-                  <div className="h-[200px]">
+                  <div className="h-[210px] relative">
                     <ResponsiveContainer width="100%" height="100%">
                       <PieChart>
                         <Pie
                           data={portfolioStats.allocation}
                           dataKey="Atual"
                           nameKey="name"
-                          innerRadius={56}
-                          outerRadius={82}
+                          innerRadius={62}
+                          outerRadius={86}
                           paddingAngle={3}
                           stroke="none"
                         >
@@ -661,6 +661,14 @@ export const InvestmentsPage: React.FC = () => {
                         />
                       </PieChart>
                     </ResponsiveContainer>
+                    <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+                      <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                        Total Carteira
+                      </span>
+                      <span className="font-display text-sm font-bold tabular-nums mt-0.5">
+                        {formatCompactBRL(portfolioStats.totalCurrent, privacyMode)}
+                      </span>
+                    </div>
                   </div>
 
                   <div className="space-y-2">

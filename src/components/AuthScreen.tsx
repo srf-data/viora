@@ -5,7 +5,7 @@ import { useFinance } from '../store/financeStore';
 import { VioraLogo } from './VioraLogo';
 
 export const AuthScreen: React.FC = () => {
-  const { login, register, enterDemo, isCloudMode } = useAuth();
+  const { login, register, isCloudMode } = useAuth();
   const { theme, toggleTheme } = useFinance();
 
   const [mode, setMode] = useState<'login' | 'register'>('login');
@@ -331,28 +331,6 @@ export const AuthScreen: React.FC = () => {
                 <span>Autenticação segura & criptografada (Supabase)</span>
               </div>
             )}
-
-            <div className="relative flex items-center py-1">
-              <div className="flex-grow border-t" style={{ borderColor: 'var(--border-subtle)' }} />
-              <span className="px-3 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                ou valide rapidamente
-              </span>
-              <div className="flex-grow border-t" style={{ borderColor: 'var(--border-subtle)' }} />
-            </div>
-
-            <button
-              type="button"
-              onClick={enterDemo}
-              className="w-full py-2.5 px-4 rounded-xl text-xs font-semibold border flex items-center justify-center gap-2 transition-colors cursor-pointer"
-              style={{
-                backgroundColor: 'var(--accent-soft)',
-                borderColor: 'var(--border-strong)',
-                color: 'var(--accent-secondary)',
-              }}
-            >
-              <Sparkles size={15} />
-              Entrar com Conta Demonstração (dados de exemplo)
-            </button>
           </div>
         </div>
       </div>

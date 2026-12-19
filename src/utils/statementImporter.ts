@@ -49,19 +49,73 @@ function parseNumericValue(raw: unknown): number {
   return parseFloat(s) || 0;
 }
 
-function checkDuplicate(
-  date: string,
-  amount: number,
-  description: string,
+function normalizeTextKey(str: string): string {
+  return str
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]/g, '');
+}
+
+function buildFingerprint(date: string, amount: number, type: 'income' | 'expense', description: string): string {
+  const cents = Math.round(Math.abs(amount) * 100);
+  const descKey = normalizeTextKey(description).slice(0, 28);
+  return `${date}|${type}|${cents}|${descKey}`;
+}
+
+function buildExistingCountMap(existing: Transaction[]): Map<string, number> {
+  const map = new Map<string, number>();
+  for (const t of existing) {
+    if (t.type !== 'income' && t.type !== 'expense') continue;
+    const fp = buildFingerprint(t.date, t.amount, t.type, t.description);
+    map.set(fp, (map.get(fp) ?? 0) + 1);
+  }
+  return map;
+}
+
+/**
+ * Marca duplicidades respeitando multiplicidade: se um período anterior (ex: Jan-Abr)
+ * já foi importado e o usuário importa Jan-Jul, todas as linhas de Jan-Abr são
+ * detectadas com precisão e desmarcadas automaticamente.
+ */
+function markDuplicatesWithCounts(
+  rawRows: Array<{ date: string; description: string; amount: number; type: 'income' | 'expense' }>,
   existing: Transaction[]
-): boolean {
-  const normDesc = description.toLowerCase().trim();
-  return existing.some(
-    (t) =>
-      t.date === date &&
-      Math.abs(t.amount - Math.abs(amount)) < 0.02 &&
-      (t.description.toLowerCase().trim() === normDesc || normDesc.includes(t.description.toLowerCase().slice(0, 8)))
-  );
+): ImportedRowPreview[] {
+  const remainingExisting = buildExistingCountMap(existing);
+
+  return rawRows.map((row) => {
+    const fp = buildFingerprint(row.date, row.amount, row.type, row.description);
+    const existingCount = remainingExisting.get(fp) ?? 0;
+    let isDup = false;
+
+    if (existingCount > 0) {
+      isDup = true;
+      remainingExisting.set(fp, existingCount - 1);
+    } else {
+      // Secondary fuzzy match: same date + same exact cents + same type + overlapping description prefix
+      const normDesc = normalizeTextKey(row.description);
+      isDup = existing.some(
+        (t) =>
+          t.date === row.date &&
+          t.type === row.type &&
+          Math.abs(t.amount - row.amount) < 0.01 &&
+          normDesc.length >= 4 &&
+          (normalizeTextKey(t.description).includes(normDesc.slice(0, 10)) ||
+            normDesc.includes(normalizeTextKey(t.description).slice(0, 10)))
+      );
+    }
+
+    return {
+      tempId: generateId('imp'),
+      date: row.date,
+      description: row.description,
+      amount: row.amount,
+      type: row.type,
+      isPossibleDuplicate: isDup,
+      selected: !isDup,
+    };
+  });
 }
 
 export async function parseStatementFile(
@@ -73,8 +127,8 @@ export async function parseStatementFile(
   if (ext === 'ofx') {
     const text = await file.text();
     const blocks = text.split(/<STMTTRN>/i).slice(1);
-    return blocks
-      .map((block): ImportedRowPreview | null => {
+    const rawRows = blocks
+      .map((block) => {
         const dt = block.match(/<DTPOSTED>(\d{8})/i)?.[1];
         const amtStr = block.match(/<TRNAMT>([-+]?\d+(?:[.,]\d+)?)/i)?.[1];
         const memo =
@@ -85,19 +139,16 @@ export async function parseStatementFile(
         if (!amtStr) return null;
         const val = parseNumericValue(amtStr);
         if (val === 0) return null;
-        const date = normalizeDateString(dt);
-        const dup = checkDuplicate(date, val, memo, existingTransactions);
         return {
-          tempId: generateId('imp'),
-          date,
+          date: normalizeDateString(dt),
           description: memo,
           amount: Math.abs(val),
-          type: val >= 0 ? 'income' : 'expense',
-          isPossibleDuplicate: dup,
-          selected: !dup,
+          type: (val >= 0 ? 'income' : 'expense') as 'income' | 'expense',
         };
       })
-      .filter((x): x is ImportedRowPreview => x !== null);
+      .filter((x): x is { date: string; description: string; amount: number; type: 'income' | 'expense' } => x !== null);
+
+    return markDuplicatesWithCounts(rawRows, existingTransactions);
   }
 
   // CSV or Excel (.xlsx / .xls)
@@ -106,7 +157,7 @@ export async function parseStatementFile(
   const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
   const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(firstSheet, { defval: '' });
 
-  const results: ImportedRowPreview[] = [];
+  const rawRows: Array<{ date: string; description: string; amount: number; type: 'income' | 'expense' }> = [];
   for (const row of rows) {
     const keys = Object.keys(row);
     const dateKey = keys.find((k) => /data|date|dt/i.test(k));
@@ -119,18 +170,13 @@ export async function parseStatementFile(
 
     const date = normalizeDateString(dateKey ? row[dateKey] : undefined);
     const description = String(descKey ? row[descKey] : 'Movimentação importada').trim() || 'Movimentação importada';
-    const dup = checkDuplicate(date, rawVal, description, existingTransactions);
-
-    results.push({
-      tempId: generateId('imp'),
+    rawRows.push({
       date,
       description,
       amount: Math.abs(rawVal),
       type: rawVal >= 0 ? 'income' : 'expense',
-      isPossibleDuplicate: dup,
-      selected: !dup,
     });
   }
 
-  return results;
+  return markDuplicatesWithCounts(rawRows, existingTransactions);
 }
