@@ -10,6 +10,7 @@ import {
   Filter,
   Lightbulb,
   Loader2,
+  Pencil,
   PiggyBank,
   Plus,
   Send,
@@ -18,6 +19,7 @@ import {
   Trash2,
   TrendingUp,
   Wallet,
+  X,
 } from 'lucide-react';
 import {
   Bar,
@@ -76,6 +78,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
     totalInvestmentsValue,
     totalNetWorth,
     getAccountBalance,
+    reconcileAccountBalance,
     getCardCurrentInvoice,
     toggleTransactionStatus,
     duplicateTransaction,
@@ -92,6 +95,8 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
   const [aiInsights, setAiInsights] = useState<Array<{ title: string; detail: string; tone: 'good' | 'warn' | 'info' }> | null>(null);
   const [aiInsightsLoading, setAiInsightsLoading] = useState(false);
   const [aiInsightsError, setAiInsightsError] = useState<string | null>(null);
+  const [editingBalance, setEditingBalance] = useState(false);
+  const [balanceInput, setBalanceInput] = useState('');
 
   const now = new Date();
   const currentYM = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
@@ -597,15 +602,100 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
               className="pt-2.5 border-t space-y-1.5 text-xs"
               style={{ borderColor: 'var(--border-subtle)' }}
             >
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <span style={{ color: 'var(--text-muted)' }}>Livre após pendentes</span>
-                <span
-                  className="font-semibold tabular-nums"
-                  style={{ color: projectedUntilPaycheck >= 0 ? 'var(--income)' : 'var(--expense)' }}
-                >
-                  {formatBRL(projectedUntilPaycheck, privacyMode)}
-                </span>
+                <div className="flex items-center gap-1.5">
+                  <span
+                    className="font-semibold tabular-nums"
+                    style={{ color: projectedUntilPaycheck >= 0 ? 'var(--income)' : 'var(--expense)' }}
+                  >
+                    {formatBRL(projectedUntilPaycheck, privacyMode)}
+                  </span>
+                  {accounts.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingBalance((v) => !v);
+                        setBalanceInput(String(totalAvailableBalance.toFixed(2)).replace('.', ','));
+                      }}
+                      className="p-1 rounded-md hover:bg-[var(--bg-muted)] cursor-pointer transition-colors"
+                      style={{ color: 'var(--text-muted)' }}
+                      title="Ajustar saldo real em conta hoje (sem alterar gastos/receitas do mês)"
+                    >
+                      <Pencil size={11} />
+                    </button>
+                  )}
+                </div>
               </div>
+
+              {editingBalance && accounts.length > 0 && (
+                <div
+                  className="p-2.5 rounded-xl border space-y-2 animate-fade-up"
+                  style={{ backgroundColor: 'var(--bg-muted)', borderColor: 'var(--border-subtle)' }}
+                >
+                  <p className="text-[10.5px] leading-snug" style={{ color: 'var(--text-muted)' }}>
+                    Informe quanto você tem <strong>livre em conta hoje</strong> (ex: <code>0,00</code> se tudo já está em investimentos). Não altera seus gastos do mês.
+                  </p>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      autoFocus
+                      value={balanceInput}
+                      onChange={(e) => setBalanceInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          const c = balanceInput.replace(/[R$\s]/g, '').trim();
+                          const val = c.includes(',') && c.includes('.')
+                            ? parseFloat(c.replace(/\./g, '').replace(',', '.')) || 0
+                            : parseFloat(c.replace(',', '.')) || 0;
+                          const targetAccId = selectedAccount?.id ?? accounts[0].id;
+                          const otherAccountsTotal = selectedAccount
+                            ? 0
+                            : accounts
+                                .filter((a) => a.id !== targetAccId)
+                                .reduce((s, a) => s + getAccountBalance(a.id), 0);
+                          reconcileAccountBalance(targetAccId, val - otherAccountsTotal);
+                          setEditingBalance(false);
+                        } else if (e.key === 'Escape') {
+                          setEditingBalance(false);
+                        }
+                      }}
+                      placeholder="Ex: 0,00"
+                      className="viora-input flex-1 px-2 py-1 text-xs tabular-nums"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const c = balanceInput.replace(/[R$\s]/g, '').trim();
+                        const val = c.includes(',') && c.includes('.')
+                          ? parseFloat(c.replace(/\./g, '').replace(',', '.')) || 0
+                          : parseFloat(c.replace(',', '.')) || 0;
+                        const targetAccId = selectedAccount?.id ?? accounts[0].id;
+                        const otherAccountsTotal = selectedAccount
+                          ? 0
+                          : accounts
+                              .filter((a) => a.id !== targetAccId)
+                              .reduce((s, a) => s + getAccountBalance(a.id), 0);
+                        reconcileAccountBalance(targetAccId, val - otherAccountsTotal);
+                        setEditingBalance(false);
+                      }}
+                      className="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-white cursor-pointer"
+                      style={{ backgroundColor: 'var(--accent-primary)' }}
+                    >
+                      OK
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingBalance(false)}
+                      className="p-1 rounded hover:bg-[var(--bg-card)] cursor-pointer"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      <X size={12} />
+                    </button>
+                  </div>
+                </div>
+              )}
+
               <div className="flex items-center justify-between">
                 <span style={{ color: 'var(--text-muted)' }}>Patrimônio total</span>
                 <button

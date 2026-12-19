@@ -91,6 +91,7 @@ interface FinanceContextValue {
 
   addAccount: (acc: Omit<BankAccount, 'id'>) => void;
   deleteAccount: (id: string) => void;
+  reconcileAccountBalance: (accountId: string, actualBalanceToday: number) => void;
 
   addCard: (card: Omit<BankCard, 'id'>) => void;
   updateCard: (card: BankCard) => void;
@@ -514,6 +515,28 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       accounts: prev.accounts.filter((a) => a.id !== id),
     }));
     showToast('Conta removida.');
+  };
+
+  const reconcileAccountBalance = (accountId: string, actualBalanceToday: number) => {
+    const targetAcc = data.accounts.find((a) => a.id === accountId) ?? data.accounts[0];
+    if (!targetAcc) return;
+    const currentComputed = getAccountBalance(targetAcc.id);
+    const delta = actualBalanceToday - currentComputed;
+    const nextInitial = Math.round((targetAcc.initialBalance + delta) * 100) / 100;
+
+    setData((prev) => ({
+      ...prev,
+      accounts: prev.accounts.map((a) =>
+        a.id === targetAcc.id ? { ...a, initialBalance: nextInitial } : a
+      ),
+    }));
+
+    showToast(
+      `Saldo da conta ajustado para ${actualBalanceToday.toLocaleString('pt-BR', {
+        style: 'currency',
+        currency: 'BRL',
+      })}.`
+    );
   };
 
   const addCard = (card: Omit<BankCard, 'id'>) => {
@@ -1451,6 +1474,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         toggleTransactionStatus,
         addAccount,
         deleteAccount,
+        reconcileAccountBalance,
         addCard,
         updateCard,
         deleteCard,
