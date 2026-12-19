@@ -31,13 +31,14 @@ import {
 import { useFinance } from '../store/financeStore';
 import { VioraDatePicker } from '../components/ui/VioraDatePicker';
 import { VioraSelect } from '../components/ui/VioraSelect';
-import { AssetClass, InvestmentMovementType } from '../types/finance';
-import { formatBRL, formatCompactBRL, formatDateBR } from '../utils/formatters';
+import { AssetClass, InvestmentMovement, InvestmentMovementType } from '../types/finance';
+import { formatBRL, formatCompactBRL, formatDateBR, generateId } from '../utils/formatters';
 import {
   ensureBaselineMovements,
   exportInvestmentsToExcel,
   getInvestmentSummary,
   importInvestmentsFromExcel,
+  recalculateAssetFromMovements,
 } from '../utils/investmentExcel';
 import {
   BANK_CAIXINHA_PRESETS,
@@ -126,9 +127,13 @@ export const InvestmentsPage: React.FC = () => {
   const [fCdiPct, setFCdiPct] = useState('100');
   const [fAppliedDate, setFAppliedDate] = useState('');
   const [fPrevYield, setFPrevYield] = useState('');
-  const [entryInputMode, setEntryInputMode] = useState<'invested' | 'total_and_yield'>('invested');
+  const [entryInputMode, setEntryInputMode] = useState<'invested' | 'total_and_yield' | 'ledger'>('invested');
   const [fTotalBalance, setFTotalBalance] = useState('');
   const [fYieldPortion, setFYieldPortion] = useState('');
+  const [fInitBalance, setFInitBalance] = useState('');
+  const [fInitEntries, setFInitEntries] = useState('');
+  const [fInitExits, setFInitExits] = useState('');
+  const [fInitYield, setFInitYield] = useState('');
 
   // Movements modal state (Entradas, Saídas, Rendimentos)
   const [movAssetId, setMovAssetId] = useState<string | null>(null);
@@ -276,8 +281,66 @@ export const InvestmentsPage: React.FC = () => {
     let avg = 0;
     let cur = 0;
     let prevYieldNum = 0;
+    let initialMovements: InvestmentMovement[] | undefined;
 
-    if (entryInputMode === 'total_and_yield') {
+    if (entryInputMode === 'ledger') {
+      const parseNum = (s: string) => {
+        const c = s.replace(/[R$\s]/g, '').trim();
+        if (!c) return 0;
+        if (c.includes(',') && c.includes('.')) return parseFloat(c.replace(/\./g, '').replace(',', '.')) || 0;
+        return parseFloat(c.replace(',', '.')) || 0;
+      };
+      const initBal = Math.max(0, parseNum(fInitBalance));
+      const addIn = Math.max(0, parseNum(fInitEntries));
+      const addOut = Math.max(0, parseNum(fInitExits));
+      const addYield = Math.max(0, parseNum(fInitYield));
+      const startISO = fAppliedDate || new Date().toISOString().slice(0, 10);
+      const todayISO = new Date().toISOString().slice(0, 10);
+
+      const movs: InvestmentMovement[] = [];
+      if (initBal > 0) {
+        movs.push({
+          id: generateId('imov'),
+          type: 'aporte',
+          amount: Math.round(initBal * 100) / 100,
+          date: startISO,
+          note: 'Saldo inicial',
+        });
+      }
+      if (addIn > 0) {
+        movs.push({
+          id: generateId('imov'),
+          type: 'aporte',
+          amount: Math.round(addIn * 100) / 100,
+          date: todayISO,
+          note: 'Entradas acumuladas',
+        });
+      }
+      if (addYield > 0) {
+        movs.push({
+          id: generateId('imov'),
+          type: 'rendimento',
+          amount: Math.round(addYield * 100) / 100,
+          date: todayISO,
+          note: 'Rendimentos acumulados',
+        });
+      }
+      if (addOut > 0) {
+        movs.push({
+          id: generateId('imov'),
+          type: 'resgate',
+          amount: Math.round(addOut * 100) / 100,
+          date: todayISO,
+          note: 'Saídas acumuladas',
+        });
+      }
+
+      const calc = recalculateAssetFromMovements(qtyNum, movs);
+      avg = calc.averagePrice;
+      cur = calc.currentPrice;
+      prevYieldNum = calc.previousYield;
+      initialMovements = movs;
+    } else if (entryInputMode === 'total_and_yield') {
       const totalNow = parseFloat(fTotalBalance.replace(',', '.')) || 0;
       const yieldPart = parseFloat(fYieldPortion.replace(',', '.')) || 0;
       const principalTotal = Math.max(0, totalNow - yieldPart);
@@ -318,6 +381,7 @@ export const InvestmentsPage: React.FC = () => {
       cdiPercent: cdiNum,
       appliedDate: fAppliedDate || undefined,
       previousYield: prevYieldNum > 0 ? prevYieldNum : undefined,
+      movements: initialMovements,
       monthlyIncome: autoInc,
     });
     setFTicker('');
@@ -328,6 +392,10 @@ export const InvestmentsPage: React.FC = () => {
     setFCurPrice('');
     setFTotalBalance('');
     setFYieldPortion('');
+    setFInitBalance('');
+    setFInitEntries('');
+    setFInitExits('');
+    setFInitYield('');
     setFAppliedDate('');
     setFPrevYield('');
     setShowAddForm(false);
@@ -441,7 +509,7 @@ export const InvestmentsPage: React.FC = () => {
         <form onSubmit={handleCreateAsset} className="viora-card p-5 space-y-4 animate-fade-up">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-semibold">Novo ativo na carteira</h3>
-            <div className="inline-flex p-0.5 rounded-xl" style={{ backgroundColor: 'var(--bg-muted)' }}>
+            <div className="inline-flex flex-wrap p-0.5 rounded-xl gap-0.5" style={{ backgroundColor: 'var(--bg-muted)' }}>
               <button
                 type="button"
                 onClick={() => setEntryInputMode('invested')}
@@ -463,6 +531,17 @@ export const InvestmentsPage: React.FC = () => {
                 }}
               >
                 Valor total + quanto rendeu
+              </button>
+              <button
+                type="button"
+                onClick={() => setEntryInputMode('ledger')}
+                className="px-2.5 py-1 rounded-lg text-[11px] font-medium cursor-pointer"
+                style={{
+                  backgroundColor: entryInputMode === 'ledger' ? 'var(--bg-card)' : 'transparent',
+                  color: entryInputMode === 'ledger' ? 'var(--text-primary)' : 'var(--text-muted)',
+                }}
+              >
+                Saldo inicial + entradas e saídas
               </button>
             </div>
           </div>
@@ -589,7 +668,38 @@ export const InvestmentsPage: React.FC = () => {
               placeholder="Quantidade (1 p/ Caixinha ou CDB)"
               className="viora-input px-3 py-2 text-xs tabular-nums"
             />
-            {entryInputMode === 'total_and_yield' ? (
+            {entryInputMode === 'ledger' ? (
+              <>
+                <input
+                  type="text"
+                  value={fInitBalance}
+                  onChange={(e) => setFInitBalance(e.target.value)}
+                  placeholder="Saldo inicial (R$)"
+                  className="viora-input px-3 py-2 text-xs tabular-nums"
+                />
+                <input
+                  type="text"
+                  value={fInitEntries}
+                  onChange={(e) => setFInitEntries(e.target.value)}
+                  placeholder="Entradas / aportes (R$)"
+                  className="viora-input px-3 py-2 text-xs tabular-nums"
+                />
+                <input
+                  type="text"
+                  value={fInitExits}
+                  onChange={(e) => setFInitExits(e.target.value)}
+                  placeholder="Saídas / resgates (R$)"
+                  className="viora-input px-3 py-2 text-xs tabular-nums"
+                />
+                <input
+                  type="text"
+                  value={fInitYield}
+                  onChange={(e) => setFInitYield(e.target.value)}
+                  placeholder="Rendimentos acumulados (R$)"
+                  className="viora-input px-3 py-2 text-xs tabular-nums"
+                />
+              </>
+            ) : entryInputMode === 'total_and_yield' ? (
               <>
                 <input
                   required

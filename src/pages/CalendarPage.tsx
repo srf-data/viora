@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { useFinance } from '../store/financeStore';
 import { formatBRL, formatDateBR, getTodayISO, MONTH_LABELS_PT } from '../utils/formatters';
+import { VioraSelect } from '../components/ui/VioraSelect';
 
 interface CalendarPageProps {
   onOpenQuickEntry: (mode?: 'smart' | 'manual' | 'import') => void;
@@ -158,9 +159,20 @@ export const CalendarPage: React.FC<CalendarPageProps> = ({ onOpenQuickEntry }) 
               >
                 <ChevronLeft size={16} />
               </button>
-              <h3 className="font-display text-sm font-bold min-w-[120px] text-center">
-                {MONTH_LABELS_PT[month]} {year}
+              <h3 className="font-display text-sm font-bold min-w-[72px] text-center">
+                {MONTH_LABELS_PT[month]}
               </h3>
+              <div className="w-24">
+                <VioraSelect
+                  compact
+                  value={String(year)}
+                  onChange={(v) => setYear(parseInt(v, 10) || now.getFullYear())}
+                  options={Array.from({ length: 11 }, (_, idx) => {
+                    const y = now.getFullYear() - 6 + idx;
+                    return { value: String(y), label: String(y) };
+                  })}
+                />
+              </div>
               <button
                 onClick={nextMonth}
                 className="p-1.5 rounded-lg border cursor-pointer hover:bg-[var(--bg-hover)]"

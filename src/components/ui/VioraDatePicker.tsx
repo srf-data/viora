@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Calendar as CalendarIcon, ChevronLeft, ChevronRight, X } from 'lucide-react';
+import { Calendar as CalendarIcon, ChevronDown, ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { formatDateBR, getTodayISO } from '../../utils/formatters';
 
 interface VioraDatePickerProps {
@@ -41,12 +41,19 @@ export const VioraDatePicker: React.FC<VioraDatePickerProps> = ({
 
   const [viewYear, setViewYear] = useState(initialDate.getFullYear());
   const [viewMonth, setViewMonth] = useState(initialDate.getMonth());
+  const [pickerView, setPickerView] = useState<'days' | 'months' | 'years'>('days');
+  const [yearRangeStart, setYearRangeStart] = useState(initialDate.getFullYear() - 7);
+
+  useEffect(() => {
+    if (!open) setPickerView('days');
+  }, [open]);
 
   useEffect(() => {
     if (value && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
       const [y, m] = value.split('-').map(Number);
       setViewYear(y);
       setViewMonth(m - 1);
+      setYearRangeStart(y - 7);
     }
   }, [value]);
 
@@ -180,35 +187,56 @@ export const VioraDatePicker: React.FC<VioraDatePickerProps> = ({
             <div className="flex items-center justify-between mb-3">
               <button
                 type="button"
-                onClick={prevMonth}
+                onClick={() => {
+                  if (pickerView === 'years') setYearRangeStart((s) => s - 12);
+                  else if (pickerView === 'months') setViewYear((y) => y - 1);
+                  else prevMonth();
+                }}
                 className="p-1.5 rounded-lg hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
                 style={{ color: 'var(--text-secondary)' }}
               >
                 <ChevronLeft size={15} />
               </button>
 
-              <div className="flex items-center gap-1.5">
-                <span className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
-                  {MONTHS_FULL[viewMonth]}
-                </span>
-                <input
-                  type="number"
-                  value={viewYear}
-                  onChange={(e) => {
-                    const y = parseInt(e.target.value, 10);
-                    if (y >= 1990 && y <= 2100) setViewYear(y);
-                  }}
-                  className="w-12 text-xs font-semibold text-center rounded-md py-0.5 outline-none tabular-nums"
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setPickerView((v) => (v === 'months' ? 'days' : 'months'))}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-semibold hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
                   style={{
-                    backgroundColor: 'var(--bg-muted)',
-                    color: 'var(--accent-secondary)',
+                    color: pickerView === 'months' ? 'var(--accent-secondary)' : 'var(--text-primary)',
+                    backgroundColor: pickerView === 'months' ? 'var(--accent-soft)' : 'transparent',
                   }}
-                />
+                  title="Selecionar mês"
+                >
+                  {MONTHS_FULL[viewMonth]}
+                  <ChevronDown size={11} className="opacity-70" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setYearRangeStart(viewYear - 7);
+                    setPickerView((v) => (v === 'years' ? 'days' : 'years'));
+                  }}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-semibold tabular-nums cursor-pointer transition-colors"
+                  style={{
+                    backgroundColor: pickerView === 'years' ? 'var(--accent-primary)' : 'var(--bg-muted)',
+                    color: pickerView === 'years' ? '#ffffff' : 'var(--accent-secondary)',
+                  }}
+                  title="Selecionar ano"
+                >
+                  {viewYear}
+                  <ChevronDown size={11} className="opacity-80" />
+                </button>
               </div>
 
               <button
                 type="button"
-                onClick={nextMonth}
+                onClick={() => {
+                  if (pickerView === 'years') setYearRangeStart((s) => s + 12);
+                  else if (pickerView === 'months') setViewYear((y) => y + 1);
+                  else nextMonth();
+                }}
                 className="p-1.5 rounded-lg hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
                 style={{ color: 'var(--text-secondary)' }}
               >
@@ -216,48 +244,98 @@ export const VioraDatePicker: React.FC<VioraDatePickerProps> = ({
               </button>
             </div>
 
-            {/* Weekday Row */}
-            <div className="grid grid-cols-7 gap-1 text-center mb-1.5">
-              {WEEKDAYS.map((w) => (
-                <span key={w} className="text-[10px] font-medium" style={{ color: 'var(--text-muted)' }}>
-                  {w}
-                </span>
-              ))}
-            </div>
+            {pickerView === 'years' ? (
+              <div className="grid grid-cols-3 gap-1.5 py-1">
+                {Array.from({ length: 12 }, (_, idx) => yearRangeStart + idx).map((yr) => {
+                  const isActive = yr === viewYear;
+                  return (
+                    <button
+                      key={yr}
+                      type="button"
+                      onClick={() => {
+                        setViewYear(yr);
+                        setPickerView('days');
+                      }}
+                      className="py-2 rounded-xl text-xs font-semibold tabular-nums cursor-pointer transition-all hover:bg-[var(--bg-hover)]"
+                      style={{
+                        backgroundColor: isActive ? 'var(--accent-primary)' : 'var(--bg-muted)',
+                        color: isActive ? '#ffffff' : 'var(--text-primary)',
+                      }}
+                    >
+                      {yr}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : pickerView === 'months' ? (
+              <div className="grid grid-cols-3 gap-1.5 py-1">
+                {MONTHS_FULL.map((mName, idx) => {
+                  const isActive = idx === viewMonth;
+                  return (
+                    <button
+                      key={mName}
+                      type="button"
+                      onClick={() => {
+                        setViewMonth(idx);
+                        setPickerView('days');
+                      }}
+                      className="py-2 rounded-xl text-xs font-medium cursor-pointer transition-all hover:bg-[var(--bg-hover)]"
+                      style={{
+                        backgroundColor: isActive ? 'var(--accent-primary)' : 'var(--bg-muted)',
+                        color: isActive ? '#ffffff' : 'var(--text-primary)',
+                      }}
+                    >
+                      {mName.slice(0, 3)}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <>
+                {/* Weekday Row */}
+                <div className="grid grid-cols-7 gap-1 text-center mb-1.5">
+                  {WEEKDAYS.map((w) => (
+                    <span key={w} className="text-[10px] font-medium" style={{ color: 'var(--text-muted)' }}>
+                      {w}
+                    </span>
+                  ))}
+                </div>
 
-            {/* Days Grid */}
-            <div className="grid grid-cols-7 gap-1">
-              {cells.map((day, i) => {
-                if (!day) return <div key={`e_${i}`} className="h-7" />;
-                const iso = `${viewYear}-${String(viewMonth + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-                const isSelected = iso === value;
-                const isToday = iso === todayISO;
+                {/* Days Grid */}
+                <div className="grid grid-cols-7 gap-1">
+                  {cells.map((day, i) => {
+                    if (!day) return <div key={`e_${i}`} className="h-7" />;
+                    const iso = `${viewYear}-${String(viewMonth + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+                    const isSelected = iso === value;
+                    const isToday = iso === todayISO;
 
-                return (
-                  <button
-                    key={iso}
-                    type="button"
-                    onClick={() => selectDay(day)}
-                    className="h-7 w-full rounded-lg text-[11px] font-medium tabular-nums transition-all cursor-pointer flex items-center justify-center"
-                    style={{
-                      backgroundColor: isSelected
-                        ? 'var(--accent-primary)'
-                        : isToday
-                        ? 'var(--accent-soft)'
-                        : 'transparent',
-                      color: isSelected
-                        ? '#ffffff'
-                        : isToday
-                        ? 'var(--accent-secondary)'
-                        : 'var(--text-primary)',
-                      border: isToday && !isSelected ? '1px solid var(--accent-primary)' : '1px solid transparent',
-                    }}
-                  >
-                    {day}
-                  </button>
-                );
-              })}
-            </div>
+                    return (
+                      <button
+                        key={iso}
+                        type="button"
+                        onClick={() => selectDay(day)}
+                        className="h-7 w-full rounded-lg text-[11px] font-medium tabular-nums transition-all cursor-pointer flex items-center justify-center"
+                        style={{
+                          backgroundColor: isSelected
+                            ? 'var(--accent-primary)'
+                            : isToday
+                            ? 'var(--accent-soft)'
+                            : 'transparent',
+                          color: isSelected
+                            ? '#ffffff'
+                            : isToday
+                            ? 'var(--accent-secondary)'
+                            : 'var(--text-primary)',
+                          border: isToday && !isSelected ? '1px solid var(--accent-primary)' : '1px solid transparent',
+                        }}
+                      >
+                        {day}
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            )}
 
             {/* Footer Shortcuts */}
             <div
