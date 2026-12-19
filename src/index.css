@@ -1,0 +1,169 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  color-scheme: light;
+  --bg-app: #f7f6fb;
+  --bg-sidebar: #f1eef9;
+  --bg-card: #ffffff;
+  --bg-card-elevated: #faf9fd;
+  --bg-muted: #edeaf6;
+  --bg-hover: #eae5f7;
+  --border-subtle: #e6e1f4;
+  --border-strong: #d3c9eb;
+  --text-primary: #171326;
+  --text-secondary: #5c5475;
+  --text-muted: #8b83a4;
+  --accent-primary: #7c3aed;
+  --accent-secondary: #9b6dff;
+  --accent-soft: rgba(124, 58, 237, 0.11);
+  --accent-soft-strong: rgba(124, 58, 237, 0.18);
+  --income: #10b981;
+  --income-soft: rgba(16, 185, 129, 0.12);
+  --expense: #f43f5e;
+  --expense-soft: rgba(244, 63, 94, 0.12);
+  --warning: #f59e0b;
+  --warning-soft: rgba(245, 158, 11, 0.12);
+  --shadow-card: 0 1px 2px rgba(23, 19, 38, 0.04), 0 6px 20px -8px rgba(88, 63, 150, 0.08);
+  --shadow-modal: 0 24px 64px -16px rgba(18, 14, 34, 0.25);
+}
+
+.dark {
+  color-scheme: dark;
+  --bg-app: #0d0b14;
+  --bg-sidebar: #110e1b;
+  --bg-card: #161324;
+  --bg-card-elevated: #1c182e;
+  --bg-muted: #211c35;
+  --bg-hover: #26203e;
+  --border-subtle: #251f3b;
+  --border-strong: #372f56;
+  --text-primary: #f4f1fc;
+  --text-secondary: #aba2c7;
+  --text-muted: #756b93;
+  --accent-primary: #8b5cf6;
+  --accent-secondary: #b794ff;
+  --accent-soft: rgba(139, 92, 246, 0.15);
+  --accent-soft-strong: rgba(139, 92, 246, 0.26);
+  --income: #34d399;
+  --income-soft: rgba(52, 211, 153, 0.13);
+  --expense: #fb7185;
+  --expense-soft: rgba(251, 113, 133, 0.13);
+  --warning: #fbbf24;
+  --warning-soft: rgba(251, 191, 36, 0.14);
+  --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.03) inset, 0 8px 24px -12px rgba(0, 0, 0, 0.55);
+  --shadow-modal: 0 28px 72px -12px rgba(0, 0, 0, 0.72);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: var(--bg-app);
+  color: var(--text-primary);
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.font-display {
+  font-family: 'Plus Jakarta Sans', 'Inter', sans-serif;
+}
+
+.viora-card {
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-card);
+  border-radius: 18px;
+  transition: border-color 180ms ease, transform 180ms ease, background-color 180ms ease;
+}
+
+.viora-card-hover:hover {
+  border-color: var(--border-strong);
+}
+
+.viora-input {
+  background-color: var(--bg-muted);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  border-radius: 12px;
+  transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+}
+
+.viora-input:focus {
+  outline: none;
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.viora-input::placeholder {
+  color: var(--text-muted);
+}
+
+/* Remove ugly native browser number spinners globally */
+input[type='number']::-webkit-inner-spin-button,
+input[type='number']::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+input[type='number'] {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--text-muted);
+}
+
+@keyframes fadeSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-up {
+  animation: fadeSlideUp 220ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Ensure Recharts tooltips are always readable in Dark and Light modes */
+.recharts-default-tooltip {
+  background-color: var(--bg-card) !important;
+  border-color: var(--border-strong) !important;
+  color: var(--text-primary) !important;
+  box-shadow: var(--shadow-card) !important;
+}
+.recharts-tooltip-label {
+  color: var(--text-secondary) !important;
+  font-weight: 600 !important;
+  margin-bottom: 4px !important;
+}
+.recharts-tooltip-item {
+  color: var(--text-primary) !important;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}

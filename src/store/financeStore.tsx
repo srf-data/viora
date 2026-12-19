@@ -1,0 +1,807 @@
+import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import {
+  BankAccount,
+  BankCard,
+  Category,
+  FinancialGoal,
+  GoalEntry,
+  InvestmentAsset,
+  NavSection,
+  OptionTrade,
+  StockTrade,
+  ThemeMode,
+  Transaction,
+} from '../types/finance';
+import { DEFAULT_CATEGORIES } from '../data/excelCategories';
+import {
+  buildDemoTransactions,
+  DEMO_ACCOUNTS,
+  DEMO_CARDS,
+  DEMO_GOALS,
+  DEMO_INVESTMENTS,
+  DEMO_OPTION_TRADES,
+  DEMO_STOCK_TRADES,
+} from '../data/seedData';
+import { addMonthsISO, generateId } from '../utils/formatters';
+import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { useAuth } from './authStore';
+
+interface PersistedUserData {
+  accounts: BankAccount[];
+  cards: BankCard[];
+  categories: Category[];
+  transactions: Transaction[];
+  goals: FinancialGoal[];
+  savingsTargetPct?: number;
+  investments?: InvestmentAsset[];
+  stockTrades?: StockTrade[];
+  optionTrades?: OptionTrade[];
+}
+
+export interface ToastMessage {
+  id: string;
+  text: string;
+  canUndo?: boolean;
+}
+
+interface FinanceContextValue {
+  theme: ThemeMode;
+  toggleTheme: () => void;
+  privacyMode: boolean;
+  togglePrivacyMode: () => void;
+  activeNav: NavSection;
+  setActiveNav: (nav: NavSection) => void;
+  selectedCardId: string | null;
+  setSelectedCardId: (id: string | null) => void;
+
+  accounts: BankAccount[];
+  cards: BankCard[];
+  categories: Category[];
+  transactions: Transaction[];
+  goals: FinancialGoal[];
+
+  addTransaction: (tx: Omit<Transaction, 'id' | 'createdAt'>, installmentsCount?: number) => void;
+  addTransactionsBatch: (txs: Array<Omit<Transaction, 'id' | 'createdAt'>>) => void;
+  deleteTransaction: (id: string) => void;
+  duplicateTransaction: (id: string) => void;
+  toggleTransactionStatus: (id: string) => void;
+
+  addAccount: (acc: Omit<BankAccount, 'id'>) => void;
+  deleteAccount: (id: string) => void;
+
+  addCard: (card: Omit<BankCard, 'id'>) => void;
+  updateCard: (card: BankCard) => void;
+  deleteCard: (id: string) => void;
+
+  addCategory: (cat: Omit<Category, 'id'>) => void;
+  updateCategoryBudget: (categoryId: string, monthlyBudget: number) => void;
+  addGoal: (goal: Omit<FinancialGoal, 'id'>) => void;
+  updateGoal: (goal: FinancialGoal) => void;
+  deleteGoal: (id: string) => void;
+  updateGoalProgress: (id: string, delta: number) => void;
+  addGoalEntry: (goalId: string, entry: Omit<GoalEntry, 'id'>) => void;
+
+  savingsTargetPct: number;
+  setSavingsTargetPct: (pct: number) => void;
+
+  investments: InvestmentAsset[];
+  addInvestment: (asset: Omit<InvestmentAsset, 'id'>) => void;
+  updateInvestmentPrice: (id: string, currentPrice: number) => void;
+  addInvestmentYield: (id: string, yieldAmount: number) => void;
+  redeemInvestment: (id: string, redeemAmount: number, targetAccountId: string) => void;
+  deleteInvestment: (id: string) => void;
+
+  stockTrades: StockTrade[];
+  addStockTrade: (trade: Omit<StockTrade, 'id'>) => void;
+  deleteStockTrade: (id: string) => void;
+
+  optionTrades: OptionTrade[];
+  addOptionTrade: (trade: Omit<OptionTrade, 'id'>) => void;
+  deleteOptionTrade: (id: string) => void;
+
+  totalInvestmentsValue: number;
+  totalNetWorth: number;
+
+  loadDemoData: () => void;
+  clearAllData: () => void;
+
+  toast: ToastMessage | null;
+  dismissToast: () => void;
+  undoLastAction: () => void;
+
+  // Derived financial helpers (consistent accounting - no double counting)
+  getAccountBalance: (accountId: string) => number;
+  getCardCurrentInvoice: (cardId: string) => number;
+  getCardNextInvoices: (cardId: string) => Array<{ monthLabel: string; amount: number }>;
+  totalAvailableBalance: number;
+}
+
+const THEME_KEY = 'viora_theme_v1';
+const PRIVACY_KEY = 'viora_privacy_v1';
+
+function storageKeyForUser(userId: string): string {
+  return `viora_data_v1_${userId}`;
+}
+
+function createEmptyUserData(): PersistedUserData {
+  return {
+    accounts: [
+      {
+        id: 'acc_default',
+        name: 'Conta Principal',
+        institution: 'outro',
+        type: 'checking',
+        initialBalance: 0,
+        color: '#8b5cf6',
+      },
+    ],
+    cards: [],
+    categories: DEFAULT_CATEGORIES,
+    transactions: [],
+    goals: [],
+    investments: [],
+    stockTrades: [],
+    optionTrades: [],
+  };
+}
+
+function createDemoUserData(): PersistedUserData {
+  return {
+    accounts: DEMO_ACCOUNTS,
+    cards: DEMO_CARDS,
+    categories: DEFAULT_CATEGORIES,
+    transactions: buildDemoTransactions(),
+    goals: DEMO_GOALS,
+    investments: DEMO_INVESTMENTS,
+    stockTrades: DEMO_STOCK_TRADES,
+    optionTrades: DEMO_OPTION_TRADES,
+  };
+}
+
+const FinanceContext = createContext<FinanceContextValue | null>(null);
+
+export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { user } = useAuth();
+
+  const [theme, setTheme] = useState<ThemeMode>(() => {
+    const saved = localStorage.getItem(THEME_KEY);
+    return saved === 'light' ? 'light' : 'dark';
+  });
+
+  const [privacyMode, setPrivacyMode] = useState<boolean>(() => {
+    return localStorage.getItem(PRIVACY_KEY) === 'true';
+  });
+
+  const [activeNav, setActiveNav] = useState<NavSection>('dashboard');
+  const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
+  const [data, setData] = useState<PersistedUserData>(createEmptyUserData);
+  const [cloudHydrated, setCloudHydrated] = useState(false);
+  const [undoStack, setUndoStack] = useState<Transaction[][]>([]);
+  const [toast, setToast] = useState<ToastMessage | null>(null);
+
+  // Sync theme to document root
+  useEffect(() => {
+    const root = document.documentElement;
+    if (theme === 'dark') {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+    localStorage.setItem(THEME_KEY, theme);
+  }, [theme]);
+
+  useEffect(() => {
+    localStorage.setItem(PRIVACY_KEY, String(privacyMode));
+  }, [privacyMode]);
+
+  // Load user-specific data whenever user changes (Supabase PostgreSQL if cloud user, else localStorage)
+  useEffect(() => {
+    if (!user) {
+      setCloudHydrated(false);
+      return;
+    }
+
+    const key = storageKeyForUser(user.id);
+
+    const hydrateLocal = () => {
+      try {
+        const raw = localStorage.getItem(key);
+        if (raw) {
+          const parsed = JSON.parse(raw) as PersistedUserData;
+          setData({
+            accounts: parsed.accounts ?? [],
+            cards: parsed.cards ?? [],
+            categories: parsed.categories?.length ? parsed.categories : DEFAULT_CATEGORIES,
+            transactions: parsed.transactions ?? [],
+            goals: parsed.goals ?? [],
+            savingsTargetPct: parsed.savingsTargetPct,
+            investments: parsed.investments ?? (user.isDemo ? DEMO_INVESTMENTS : []),
+            stockTrades: parsed.stockTrades ?? (user.isDemo ? DEMO_STOCK_TRADES : []),
+            optionTrades: parsed.optionTrades ?? (user.isDemo ? DEMO_OPTION_TRADES : []),
+          });
+        } else {
+          const initial = user.isDemo ? createDemoUserData() : createEmptyUserData();
+          setData(initial);
+          localStorage.setItem(key, JSON.stringify(initial));
+        }
+      } catch {
+        setData(user.isDemo ? createDemoUserData() : createEmptyUserData());
+      }
+    };
+
+    hydrateLocal();
+
+    if (isSupabaseConfigured && supabase && user.isCloud && !user.isDemo) {
+      let cancelled = false;
+      supabase
+        .from('viora_user_state')
+        .select('data')
+        .eq('user_id', user.id)
+        .maybeSingle()
+        .then(({ data: row }) => {
+          if (cancelled) return;
+          if (row?.data && typeof row.data === 'object' && Object.keys(row.data).length > 0) {
+            const parsed = row.data as PersistedUserData;
+            setData({
+              accounts: parsed.accounts ?? [],
+              cards: parsed.cards ?? [],
+              categories: parsed.categories?.length ? parsed.categories : DEFAULT_CATEGORIES,
+              transactions: parsed.transactions ?? [],
+              goals: parsed.goals ?? [],
+              savingsTargetPct: parsed.savingsTargetPct,
+              investments: parsed.investments ?? [],
+              stockTrades: parsed.stockTrades ?? [],
+              optionTrades: parsed.optionTrades ?? [],
+            });
+          }
+          setCloudHydrated(true);
+        });
+      return () => {
+        cancelled = true;
+      };
+    } else {
+      setCloudHydrated(true);
+    }
+
+    setSelectedCardId(null);
+    setUndoStack([]);
+  }, [user]);
+
+  // Persist user data (instant localStorage cache + debounced Supabase PostgreSQL sync)
+  useEffect(() => {
+    if (!user) return;
+    localStorage.setItem(storageKeyForUser(user.id), JSON.stringify(data));
+
+    if (isSupabaseConfigured && supabase && user.isCloud && !user.isDemo && cloudHydrated) {
+      const timer = setTimeout(() => {
+        supabase!
+          .from('viora_user_state')
+          .upsert({ user_id: user.id, data }, { onConflict: 'user_id' })
+          .then(({ error }) => {
+            if (error) console.error('Viora cloud sync error:', error.message);
+          });
+      }, 700);
+      return () => clearTimeout(timer);
+    }
+  }, [data, user, cloudHydrated]);
+
+  const showToast = (text: string, canUndo = false) => {
+    const id = generateId('toast');
+    setToast({ id, text, canUndo });
+  };
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 5500);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  const toggleTheme = () => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+  const togglePrivacyMode = () => setPrivacyMode((prev) => !prev);
+
+  const pushUndo = (prevTxs: Transaction[]) => {
+    setUndoStack((stack) => [...stack.slice(-10), prevTxs]);
+  };
+
+  const addTransaction = (
+    txInput: Omit<Transaction, 'id' | 'createdAt'>,
+    installmentsCount = 1
+  ) => {
+    const now = new Date().toISOString();
+    const totalInstallments = Math.max(1, Math.min(48, installmentsCount));
+    const newTxs: Transaction[] = [];
+
+    if (totalInstallments > 1) {
+      const groupId = generateId('grp');
+      const installmentAmount = Math.round((txInput.amount / totalInstallments) * 100) / 100;
+      for (let i = 0; i < totalInstallments; i++) {
+        newTxs.push({
+          ...txInput,
+          id: generateId('tx'),
+          description: `${txInput.description} (${i + 1}/${totalInstallments})`,
+          amount: installmentAmount,
+          date: addMonthsISO(txInput.date, i),
+          status: i === 0 ? txInput.status : 'pending',
+          installment: { current: i + 1, total: totalInstallments, groupId },
+          createdAt: now,
+        });
+      }
+    } else {
+      newTxs.push({
+        ...txInput,
+        id: generateId('tx'),
+        createdAt: now,
+      });
+    }
+
+    setData((prev) => {
+      pushUndo(prev.transactions);
+      return { ...prev, transactions: [...newTxs, ...prev.transactions] };
+    });
+
+    showToast(
+      totalInstallments > 1
+        ? `Compra parcelada registrada em ${totalInstallments}x.`
+        : 'Movimentação registrada com sucesso.',
+      true
+    );
+  };
+
+  const addTransactionsBatch = (txs: Array<Omit<Transaction, 'id' | 'createdAt'>>) => {
+    if (txs.length === 0) return;
+    const now = new Date().toISOString();
+    const created: Transaction[] = txs.map((t) => ({
+      ...t,
+      id: generateId('tx'),
+      createdAt: now,
+    }));
+    setData((prev) => {
+      pushUndo(prev.transactions);
+      return { ...prev, transactions: [...created, ...prev.transactions] };
+    });
+    showToast(`${created.length} movimentações registradas com sucesso.`, true);
+  };
+
+  const deleteTransaction = (id: string) => {
+    setData((prev) => {
+      pushUndo(prev.transactions);
+      return { ...prev, transactions: prev.transactions.filter((t) => t.id !== id) };
+    });
+    showToast('Movimentação removida.', true);
+  };
+
+  const duplicateTransaction = (id: string) => {
+    const found = data.transactions.find((t) => t.id === id);
+    if (!found) return;
+    const copy: Transaction = {
+      ...found,
+      id: generateId('tx'),
+      date: new Date().toISOString().slice(0, 10),
+      createdAt: new Date().toISOString(),
+    };
+    setData((prev) => {
+      pushUndo(prev.transactions);
+      return { ...prev, transactions: [copy, ...prev.transactions] };
+    });
+    showToast('Movimentação duplicada para hoje.', true);
+  };
+
+  const toggleTransactionStatus = (id: string) => {
+    setData((prev) => ({
+      ...prev,
+      transactions: prev.transactions.map((t) =>
+        t.id === id ? { ...t, status: t.status === 'completed' ? 'pending' : 'completed' } : t
+      ),
+    }));
+  };
+
+  const undoLastAction = () => {
+    setUndoStack((stack) => {
+      if (stack.length === 0) return stack;
+      const last = stack[stack.length - 1];
+      setData((prev) => ({ ...prev, transactions: last }));
+      setToast({ id: generateId('toast'), text: 'Última ação desfeita.' });
+      return stack.slice(0, -1);
+    });
+  };
+
+  const addAccount = (acc: Omit<BankAccount, 'id'>) => {
+    setData((prev) => ({
+      ...prev,
+      accounts: [...prev.accounts, { ...acc, id: generateId('acc') }],
+    }));
+    showToast('Conta bancária adicionada.');
+  };
+
+  const deleteAccount = (id: string) => {
+    setData((prev) => ({
+      ...prev,
+      accounts: prev.accounts.filter((a) => a.id !== id),
+    }));
+    showToast('Conta removida.');
+  };
+
+  const addCard = (card: Omit<BankCard, 'id'>) => {
+    const newCard: BankCard = { ...card, id: generateId('card') };
+    setData((prev) => ({ ...prev, cards: [...prev.cards, newCard] }));
+    showToast(`Cartão ${card.name} adicionado.`);
+  };
+
+  const updateCard = (card: BankCard) => {
+    setData((prev) => ({
+      ...prev,
+      cards: prev.cards.map((c) => (c.id === card.id ? card : c)),
+    }));
+    showToast(`Cartão ${card.name} atualizado.`);
+  };
+
+  const deleteCard = (id: string) => {
+    setData((prev) => ({
+      ...prev,
+      cards: prev.cards.filter((c) => c.id !== id),
+    }));
+    if (selectedCardId === id) setSelectedCardId(null);
+    showToast('Cartão removido.');
+  };
+
+  const addCategory = (cat: Omit<Category, 'id'>) => {
+    setData((prev) => ({
+      ...prev,
+      categories: [...prev.categories, { ...cat, id: generateId('cat') }],
+    }));
+    showToast(`Categoria "${cat.name}" criada.`);
+  };
+
+  const updateCategoryBudget = (categoryId: string, monthlyBudget: number) => {
+    setData((prev) => ({
+      ...prev,
+      categories: prev.categories.map((c) =>
+        c.id === categoryId ? { ...c, monthlyBudget: Math.max(0, monthlyBudget) } : c
+      ),
+    }));
+  };
+
+  const addGoal = (goal: Omit<FinancialGoal, 'id'>) => {
+    setData((prev) => ({
+      ...prev,
+      goals: [...prev.goals, { ...goal, id: generateId('goal'), entries: goal.entries ?? [] }],
+    }));
+    showToast(`Meta "${goal.name}" adicionada.`);
+  };
+
+  const updateGoal = (goal: FinancialGoal) => {
+    setData((prev) => ({
+      ...prev,
+      goals: prev.goals.map((g) => (g.id === goal.id ? goal : g)),
+    }));
+    showToast(`Meta "${goal.name}" atualizada.`);
+  };
+
+  const deleteGoal = (id: string) => {
+    setData((prev) => ({
+      ...prev,
+      goals: prev.goals.filter((g) => g.id !== id),
+    }));
+    showToast('Meta removida.');
+  };
+
+  const updateGoalProgress = (id: string, delta: number) => {
+    setData((prev) => ({
+      ...prev,
+      goals: prev.goals.map((g) =>
+        g.id === id ? { ...g, currentAmount: Math.max(0, g.currentAmount + delta) } : g
+      ),
+    }));
+    showToast('Progresso da meta atualizado.');
+  };
+
+  const addGoalEntry = (goalId: string, entry: Omit<GoalEntry, 'id'>) => {
+    const newEntry: GoalEntry = { ...entry, id: generateId('ge') };
+    setData((prev) => ({
+      ...prev,
+      goals: prev.goals.map((g) => {
+        if (g.id !== goalId) return g;
+        const delta = (entry.contribution || 0) + (entry.interest || 0);
+        return {
+          ...g,
+          currentAmount: Math.max(0, g.currentAmount + delta),
+          entries: [newEntry, ...(g.entries ?? [])],
+        };
+      }),
+    }));
+    showToast('Aporte / rendimento registrado na meta.');
+  };
+
+  const savingsTargetPct = data.savingsTargetPct ?? 30;
+  const setSavingsTargetPct = (pct: number) => {
+    setData((prev) => ({ ...prev, savingsTargetPct: Math.min(90, Math.max(5, pct)) }));
+  };
+
+  const investments = data.investments ?? [];
+  const stockTrades = data.stockTrades ?? [];
+  const optionTrades = data.optionTrades ?? [];
+
+  const addInvestment = (asset: Omit<InvestmentAsset, 'id'>) => {
+    setData((prev) => ({
+      ...prev,
+      investments: [{ ...asset, id: generateId('inv') }, ...(prev.investments ?? [])],
+    }));
+    showToast(`Ativo ${asset.ticker} adicionado à carteira.`);
+  };
+
+  const updateInvestmentPrice = (id: string, currentPrice: number) => {
+    setData((prev) => ({
+      ...prev,
+      investments: (prev.investments ?? []).map((inv) =>
+        inv.id === id ? { ...inv, currentPrice: Math.max(0, currentPrice) } : inv
+      ),
+    }));
+  };
+
+  const addInvestmentYield = (id: string, yieldAmount: number) => {
+    if (!yieldAmount) return;
+    setData((prev) => ({
+      ...prev,
+      investments: (prev.investments ?? []).map((inv) => {
+        if (inv.id !== id) return inv;
+        const unitDelta = inv.quantity > 0 ? yieldAmount / inv.quantity : yieldAmount;
+        return {
+          ...inv,
+          currentPrice: Math.max(0, Math.round((inv.currentPrice + unitDelta) * 100) / 100),
+          previousYield: Math.round(((inv.previousYield ?? 0) + yieldAmount) * 100) / 100,
+        };
+      }),
+    }));
+    showToast('Rendimento adicionado ao ativo.');
+  };
+
+  const deleteInvestment = (id: string) => {
+    setData((prev) => ({
+      ...prev,
+      investments: (prev.investments ?? []).filter((inv) => inv.id !== id),
+    }));
+    showToast('Ativo removido da carteira.');
+  };
+
+  const redeemInvestment = (id: string, redeemAmount: number, targetAccountId: string) => {
+    const asset = (data.investments ?? []).find((a) => a.id === id);
+    if (!asset || redeemAmount <= 0) return;
+
+    const currentTotal = asset.quantity * asset.currentPrice;
+    const actualRedeem = Math.min(redeemAmount, currentTotal);
+    const isFullRedeem = actualRedeem >= currentTotal - 0.01;
+    const remainingRatio = currentTotal > 0 ? Math.max(0, (currentTotal - actualRedeem) / currentTotal) : 0;
+
+    const redeemTx: Transaction = {
+      id: generateId('tx'),
+      description: `Resgate — ${asset.ticker}`,
+      amount: Math.round(actualRedeem * 100) / 100,
+      type: 'income',
+      categoryId: 'cat_rec_ativa',
+      subcategory: 'Resgate de Investimentos',
+      date: new Date().toISOString().slice(0, 10),
+      status: 'completed',
+      paymentMethod: 'transfer',
+      accountId: targetAccountId || data.accounts[0]?.id,
+      tags: ['resgate', 'investimento'],
+      notes: isFullRedeem
+        ? `Resgate total de ${asset.ticker}`
+        : `Resgate parcial de ${asset.ticker}`,
+      createdAt: new Date().toISOString(),
+    };
+
+    setData((prev) => {
+      pushUndo(prev.transactions);
+      const updatedInvestments = isFullRedeem
+        ? (prev.investments ?? []).filter((inv) => inv.id !== id)
+        : (prev.investments ?? []).map((inv) => {
+            if (inv.id !== id) return inv;
+            if (inv.quantity === 1) {
+              return {
+                ...inv,
+                averagePrice: Math.round(inv.averagePrice * remainingRatio * 100) / 100,
+                currentPrice: Math.round((inv.currentPrice - actualRedeem) * 100) / 100,
+              };
+            }
+            return {
+              ...inv,
+              quantity: Math.round(inv.quantity * remainingRatio * 100000) / 100000,
+            };
+          });
+
+      return {
+        ...prev,
+        investments: updatedInvestments,
+        transactions: [redeemTx, ...prev.transactions],
+      };
+    });
+
+    showToast(
+      `Resgate de ${actualRedeem.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })} lançado na conta.`,
+      true
+    );
+  };
+
+  const addStockTrade = (trade: Omit<StockTrade, 'id'>) => {
+    setData((prev) => ({
+      ...prev,
+      stockTrades: [{ ...trade, id: generateId('st') }, ...(prev.stockTrades ?? [])],
+    }));
+    showToast(`Trade de ${trade.ticker} registrado.`);
+  };
+
+  const deleteStockTrade = (id: string) => {
+    setData((prev) => ({
+      ...prev,
+      stockTrades: (prev.stockTrades ?? []).filter((t) => t.id !== id),
+    }));
+  };
+
+  const addOptionTrade = (trade: Omit<OptionTrade, 'id'>) => {
+    setData((prev) => ({
+      ...prev,
+      optionTrades: [{ ...trade, id: generateId('ot') }, ...(prev.optionTrades ?? [])],
+    }));
+    showToast(`Operação de opção ${trade.optionCode} registrada.`);
+  };
+
+  const deleteOptionTrade = (id: string) => {
+    setData((prev) => ({
+      ...prev,
+      optionTrades: (prev.optionTrades ?? []).filter((t) => t.id !== id),
+    }));
+  };
+
+  const totalInvestmentsValue = useMemo(
+    () => investments.reduce((sum, a) => sum + a.quantity * a.currentPrice, 0),
+    [investments]
+  );
+
+  const loadDemoData = () => {
+    setData(createDemoUserData());
+    showToast('Dados de demonstração carregados.');
+  };
+
+  const clearAllData = () => {
+    setData(createEmptyUserData());
+    setSelectedCardId(null);
+    showToast('Todos os dados foram limpos.');
+  };
+
+  // Account balance calculation (only non-credit-card completed movements + transfers + invoice payments)
+  const getAccountBalance = (accountId: string): number => {
+    const acc = data.accounts.find((a) => a.id === accountId);
+    if (!acc) return 0;
+    let balance = acc.initialBalance;
+
+    for (const tx of data.transactions) {
+      if (tx.status !== 'completed') continue;
+      // Credit card purchases affect card invoice, not directly account cash until invoice_payment
+      if (tx.paymentMethod === 'credit' && tx.type === 'expense') continue;
+
+      if (tx.type === 'income' && tx.accountId === accountId) {
+        balance += tx.amount;
+      } else if ((tx.type === 'expense' || tx.type === 'invoice_payment') && tx.accountId === accountId) {
+        balance -= tx.amount;
+      } else if (tx.type === 'transfer') {
+        if (tx.accountId === accountId) balance -= tx.amount;
+        if (tx.toAccountId === accountId) balance += tx.amount;
+      }
+    }
+    return balance;
+  };
+
+  const totalAvailableBalance = useMemo(() => {
+    return data.accounts.reduce((sum, acc) => sum + getAccountBalance(acc.id), 0);
+  }, [data.accounts, data.transactions]);
+
+  const totalNetWorth = totalAvailableBalance + totalInvestmentsValue;
+
+  const getCardCurrentInvoice = (cardId: string): number => {
+    const now = new Date();
+    const ym = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    return data.transactions
+      .filter(
+        (t) =>
+          t.cardId === cardId &&
+          t.type === 'expense' &&
+          t.paymentMethod === 'credit' &&
+          t.date.startsWith(ym)
+      )
+      .reduce((sum, t) => sum + t.amount, 0);
+  };
+
+  const getCardNextInvoices = (cardId: string) => {
+    const monthsPt = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
+    const now = new Date();
+    const list: Array<{ monthLabel: string; amount: number }> = [];
+    for (let i = 0; i < 4; i++) {
+      const target = new Date(now.getFullYear(), now.getMonth() + i, 1);
+      const ym = `${target.getFullYear()}-${String(target.getMonth() + 1).padStart(2, '0')}`;
+      const amount = data.transactions
+        .filter(
+          (t) =>
+            t.cardId === cardId &&
+            t.type === 'expense' &&
+            t.paymentMethod === 'credit' &&
+            t.date.startsWith(ym)
+        )
+        .reduce((sum, t) => sum + t.amount, 0);
+      list.push({
+        monthLabel: `${monthsPt[target.getMonth()]}/${String(target.getFullYear()).slice(-2)}`,
+        amount,
+      });
+    }
+    return list;
+  };
+
+  return (
+    <FinanceContext.Provider
+      value={{
+        theme,
+        toggleTheme,
+        privacyMode,
+        togglePrivacyMode,
+        activeNav,
+        setActiveNav,
+        selectedCardId,
+        setSelectedCardId,
+        accounts: data.accounts,
+        cards: data.cards,
+        categories: data.categories,
+        transactions: data.transactions,
+        goals: data.goals,
+        addTransaction,
+        addTransactionsBatch,
+        deleteTransaction,
+        duplicateTransaction,
+        toggleTransactionStatus,
+        addAccount,
+        deleteAccount,
+        addCard,
+        updateCard,
+        deleteCard,
+        addCategory,
+        updateCategoryBudget,
+        addGoal,
+        updateGoal,
+        deleteGoal,
+        updateGoalProgress,
+        addGoalEntry,
+        savingsTargetPct,
+        setSavingsTargetPct,
+        investments,
+        addInvestment,
+        updateInvestmentPrice,
+        addInvestmentYield,
+        redeemInvestment,
+        deleteInvestment,
+        stockTrades,
+        addStockTrade,
+        deleteStockTrade,
+        optionTrades,
+        addOptionTrade,
+        deleteOptionTrade,
+        totalInvestmentsValue,
+        totalNetWorth,
+        loadDemoData,
+        clearAllData,
+        toast,
+        dismissToast: () => setToast(null),
+        undoLastAction,
+        getAccountBalance,
+        getCardCurrentInvoice,
+        getCardNextInvoices,
+        totalAvailableBalance,
+      }}
+    >
+      {children}
+    </FinanceContext.Provider>
+  );
+};
+
+export function useFinance(): FinanceContextValue {
+  const ctx = useContext(FinanceContext);
+  if (!ctx) throw new Error('useFinance must be used inside FinanceProvider');
+  return ctx;
+}

@@ -1,0 +1,499 @@
+import React, { useEffect, useState } from 'react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  Database,
+  Eye,
+  EyeOff,
+  LogOut,
+  Menu,
+  Moon,
+  RotateCcw,
+  Search,
+  Sparkles,
+  Sun,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { AuthProvider, useAuth } from './store/authStore';
+import { FinanceProvider, useFinance } from './store/financeStore';
+import { AuthScreen } from './components/AuthScreen';
+import { VioraLogo } from './components/VioraLogo';
+import { NavIcon } from './components/NavIcons';
+import { QuickEntryModal } from './components/SmartEntryBar';
+import { CommandPalette } from './components/CommandPalette';
+import { DashboardPage } from './pages/DashboardPage';
+import { TransactionsPage } from './pages/TransactionsPage';
+import { CardsAccountsPage } from './pages/CardsAccountsPage';
+import { PlanningPage } from './pages/PlanningPage';
+import { GoalsPage } from './pages/GoalsPage';
+import { CalendarPage } from './pages/CalendarPage';
+import { InvestmentsPage } from './pages/InvestmentsPage';
+import { NavSection } from './types/finance';
+
+const NAV_ITEMS: Array<{
+  id: NavSection;
+  label: string;
+  badge?: string;
+}> = [
+  { id: 'dashboard', label: 'Dashboard' },
+  { id: 'transactions', label: 'Movimentações' },
+  { id: 'cards', label: 'Contas & Cartões' },
+  { id: 'planning', label: 'Planejamento' },
+  { id: 'goals', label: 'Metas & Sonhos' },
+  { id: 'calendar', label: 'Calendário' },
+  { id: 'investments', label: 'Investimentos' },
+];
+
+const VioraShell: React.FC = () => {
+  const { user, logout } = useAuth();
+  const {
+    theme,
+    toggleTheme,
+    privacyMode,
+    togglePrivacyMode,
+    activeNav,
+    setActiveNav,
+    toast,
+    dismissToast,
+    undoLastAction,
+    loadDemoData,
+    clearAllData,
+  } = useFinance();
+
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [quickEntryOpen, setQuickEntryOpen] = useState(false);
+  const [quickEntryMode, setQuickEntryMode] = useState<'smart' | 'manual' | 'import'>('smart');
+  const [cmdOpen, setCmdOpen] = useState(false);
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+
+  // Global Ctrl+K shortcut for Command Palette
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCmdOpen((v) => !v);
+      } else if (e.key === 'Escape') {
+        setCmdOpen(false);
+        setProfileMenuOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  if (!user) {
+    return <AuthScreen />;
+  }
+
+  const openQuickEntry = (mode: 'smart' | 'manual' | 'import' = 'smart') => {
+    setQuickEntryMode(mode);
+    setQuickEntryOpen(true);
+  };
+
+  const activeTitle = NAV_ITEMS.find((i) => i.id === activeNav)?.label ?? 'Dashboard';
+
+  return (
+    <div className="min-h-screen flex" style={{ backgroundColor: 'var(--bg-app)' }}>
+      {/* Mobile overlay */}
+      {mobileMenuOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-black/50 lg:hidden"
+          onClick={() => setMobileMenuOpen(false)}
+        />
+      )}
+
+      {/* Sidebar */}
+      <aside
+        className={`fixed lg:sticky top-0 left-0 z-40 h-screen flex flex-col border-r transition-all duration-200 ${
+          sidebarCollapsed ? 'w-[72px]' : 'w-[224px] xl:w-[240px]'
+        } ${mobileMenuOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`}
+        style={{
+          backgroundColor: 'var(--bg-sidebar)',
+          borderColor: 'var(--border-subtle)',
+        }}
+      >
+        {/* Brand Header */}
+        <div className="h-[64px] px-4 flex items-center justify-between">
+          <VioraLogo compact={sidebarCollapsed} size="sm" />
+          <button
+            onClick={() => setSidebarCollapsed((v) => !v)}
+            className="hidden lg:flex p-1.5 rounded-lg transition-colors cursor-pointer hover:bg-[var(--bg-hover)]"
+            style={{ color: 'var(--text-muted)' }}
+            title={sidebarCollapsed ? 'Expandir menu' : 'Recolher menu'}
+          >
+            {sidebarCollapsed ? <ChevronRight size={15} strokeWidth={1.6} /> : <ChevronLeft size={15} strokeWidth={1.6} />}
+          </button>
+          <button
+            onClick={() => setMobileMenuOpen(false)}
+            className="lg:hidden p-1.5 rounded-lg cursor-pointer"
+            style={{ color: 'var(--text-muted)' }}
+          >
+            <X size={18} strokeWidth={1.6} />
+          </button>
+        </div>
+
+        {/* Navigation */}
+        <nav className="flex-1 px-2.5 py-3 space-y-1 overflow-y-auto">
+          {NAV_ITEMS.map((item) => {
+            const active = activeNav === item.id;
+            return (
+              <button
+                key={item.id}
+                onClick={() => {
+                  setActiveNav(item.id);
+                  setMobileMenuOpen(false);
+                }}
+                className={`group w-full flex items-center ${
+                  sidebarCollapsed ? 'justify-center px-2' : 'justify-between px-3'
+                } py-2.5 rounded-xl text-[13px] font-medium transition-all duration-200 cursor-pointer ${
+                  active ? '' : 'hover:bg-[var(--bg-hover)] hover:translate-x-0.5'
+                }`}
+                style={{
+                  backgroundColor: active ? 'var(--accent-primary)' : undefined,
+                  color: active ? '#ffffff' : 'var(--text-secondary)',
+                }}
+                title={sidebarCollapsed ? item.label : undefined}
+              >
+                <span className="flex items-center gap-3 min-w-0">
+                  <span
+                    className="transition-colors duration-200"
+                    style={{ color: active ? '#ffffff' : undefined }}
+                  >
+                    <NavIcon section={item.id} active={active} />
+                  </span>
+                  {!sidebarCollapsed && (
+                    <span className="truncate group-hover:text-[var(--text-primary)] transition-colors">
+                      {item.label}
+                    </span>
+                  )}
+                </span>
+                {!sidebarCollapsed && item.badge && (
+                  <span
+                    className="text-[10px] px-1.5 py-0.5 rounded-md font-semibold"
+                    style={{
+                      backgroundColor: active ? 'rgba(255,255,255,0.2)' : 'var(--bg-muted)',
+                      color: active ? '#fff' : 'var(--text-muted)',
+                    }}
+                  >
+                    {item.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Bottom quick card */}
+        {!sidebarCollapsed && (
+          <div className="p-3.5">
+            <div
+              className="p-3.5 rounded-2xl border space-y-2"
+              style={{
+                backgroundColor: 'var(--bg-card)',
+                borderColor: 'var(--border-subtle)',
+              }}
+            >
+              <div className="text-xs font-semibold">Atalho rápido</div>
+              <p className="text-[11px] leading-snug" style={{ color: 'var(--text-muted)' }}>
+                Pressione <kbd className="px-1 py-0.5 rounded bg-[var(--bg-muted)]">Ctrl+K</kbd> em
+                qualquer tela para navegar ou lançar.
+              </p>
+            </div>
+          </div>
+        )}
+      </aside>
+
+      {/* Main Content Area */}
+      <div className="flex-1 flex flex-col min-w-0">
+        {/* Topbar */}
+        <header
+          className="sticky top-0 z-30 h-[64px] px-4 sm:px-6 flex items-center justify-between gap-3 border-b backdrop-blur-md"
+          style={{
+            backgroundColor: 'color-mix(in srgb, var(--bg-app) 86%, transparent)',
+            borderColor: 'var(--border-subtle)',
+          }}
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <button
+              onClick={() => setMobileMenuOpen(true)}
+              className="lg:hidden p-2 rounded-xl border cursor-pointer shrink-0"
+              style={{
+                backgroundColor: 'var(--bg-card)',
+                borderColor: 'var(--border-subtle)',
+                color: 'var(--text-secondary)',
+              }}
+              aria-label="Abrir menu"
+            >
+              <Menu size={17} strokeWidth={1.6} />
+            </button>
+            {/* Always show Viora logo on mobile/tablet when sidebar is hidden */}
+            <div className="lg:hidden shrink-0">
+              <VioraLogo size="sm" />
+            </div>
+            <h1 className="hidden lg:block font-display text-lg font-bold tracking-tight truncate">
+              {activeTitle}
+            </h1>
+          </div>
+
+          <div className="flex items-center gap-2 sm:gap-2.5">
+            {/* Search / Command Palette trigger */}
+            <button
+              onClick={() => setCmdOpen(true)}
+              className="hidden md:flex items-center gap-2.5 px-3 py-2 rounded-xl border text-xs transition-colors cursor-pointer"
+              style={{
+                backgroundColor: 'var(--bg-card)',
+                borderColor: 'var(--border-subtle)',
+                color: 'var(--text-muted)',
+              }}
+            >
+              <Search size={14} strokeWidth={1.6} />
+              <span>Buscar...</span>
+              <kbd
+                className="text-[10px] px-1.5 py-0.5 rounded border"
+                style={{ borderColor: 'var(--border-strong)' }}
+              >
+                Ctrl K
+              </kbd>
+            </button>
+
+            {/* Smart AI Launch Button (compact, replaces full card) */}
+            <button
+              onClick={() => openQuickEntry('smart')}
+              className="group px-3.5 py-2 rounded-xl text-xs font-semibold text-white flex items-center gap-1.5 cursor-pointer hover:opacity-95 transition-all"
+              style={{ backgroundColor: 'var(--accent-primary)' }}
+              title="Registro Inteligente com IA"
+            >
+              <Sparkles size={14} strokeWidth={1.7} className="transition-transform duration-300 group-hover:rotate-12" />
+              <span className="hidden sm:inline">Registro IA</span>
+            </button>
+
+            {/* Privacy Mode Toggle */}
+            <button
+              onClick={togglePrivacyMode}
+              className="p-2 rounded-xl border cursor-pointer transition-colors"
+              style={{
+                backgroundColor: privacyMode ? 'var(--accent-soft)' : 'var(--bg-card)',
+                borderColor: 'var(--border-subtle)',
+                color: privacyMode ? 'var(--accent-secondary)' : 'var(--text-secondary)',
+              }}
+              title={privacyMode ? 'Mostrar valores' : 'Ocultar valores (Modo Privacidade)'}
+            >
+              {privacyMode ? <EyeOff size={16} /> : <Eye size={16} />}
+            </button>
+
+            {/* Theme Toggle */}
+            <button
+              onClick={toggleTheme}
+              className="p-2 rounded-xl border cursor-pointer transition-colors"
+              style={{
+                backgroundColor: 'var(--bg-card)',
+                borderColor: 'var(--border-subtle)',
+                color: 'var(--text-secondary)',
+              }}
+              title={theme === 'dark' ? 'Alternar para tema claro' : 'Alternar para tema escuro'}
+            >
+              {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
+            </button>
+
+            {/* User Avatar & Dropdown */}
+            <div className="relative">
+              <button
+                onClick={() => setProfileMenuOpen((v) => !v)}
+                className="flex items-center gap-2 pl-1.5 pr-2.5 py-1 rounded-xl border cursor-pointer"
+                style={{
+                  backgroundColor: 'var(--bg-card)',
+                  borderColor: 'var(--border-subtle)',
+                }}
+              >
+                <div
+                  className="w-7 h-7 rounded-lg flex items-center justify-center text-xs font-bold text-white"
+                  style={{ backgroundColor: 'var(--accent-primary)' }}
+                >
+                  {user.avatarInitials}
+                </div>
+                <span className="hidden sm:inline text-xs font-medium max-w-[110px] truncate">
+                  {user.name}
+                </span>
+              </button>
+
+              {profileMenuOpen && (
+                <div
+                  className="absolute right-0 mt-2 w-56 viora-card p-2 z-50 space-y-1 animate-fade-up"
+                  style={{ boxShadow: 'var(--shadow-modal)' }}
+                >
+                  <div className="px-3 py-2 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
+                    <div className="text-xs font-semibold truncate">{user.name}</div>
+                    <div className="text-[11px] truncate" style={{ color: 'var(--text-muted)' }}>
+                      {user.email}
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => {
+                      loadDemoData();
+                      setProfileMenuOpen(false);
+                    }}
+                    className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs hover:bg-[var(--bg-hover)] cursor-pointer"
+                  >
+                    <Database size={14} style={{ color: 'var(--accent-secondary)' }} />
+                    Carregar dados demo
+                  </button>
+                  <button
+                    onClick={() => {
+                      clearAllData();
+                      setProfileMenuOpen(false);
+                    }}
+                    className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs hover:bg-[var(--bg-hover)] cursor-pointer"
+                  >
+                    <Trash2 size={14} style={{ color: 'var(--text-muted)' }} />
+                    Zerar meus dados
+                  </button>
+                  <button
+                    onClick={() => {
+                      setProfileMenuOpen(false);
+                      logout();
+                    }}
+                    className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs hover:bg-[var(--expense-soft)] cursor-pointer"
+                    style={{ color: 'var(--expense)' }}
+                  >
+                    <LogOut size={14} />
+                    Sair da conta
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </header>
+
+        {/* Page Body */}
+        <main className="flex-1 p-4 pb-24 lg:pb-6 sm:p-6 max-w-[1600px] w-full mx-auto">
+          {activeNav === 'dashboard' && <DashboardPage onOpenQuickEntry={openQuickEntry} />}
+          {activeNav === 'transactions' && <TransactionsPage onOpenQuickEntry={openQuickEntry} />}
+          {activeNav === 'cards' && <CardsAccountsPage />}
+          {activeNav === 'planning' && <PlanningPage />}
+          {activeNav === 'goals' && <GoalsPage />}
+          {activeNav === 'calendar' && <CalendarPage onOpenQuickEntry={openQuickEntry} />}
+          {activeNav === 'investments' && <InvestmentsPage />}
+        </main>
+      </div>
+
+      {/* Mobile Bottom Navigation Bar (thumb-friendly daily use) */}
+      <nav
+        className="fixed bottom-0 inset-x-0 z-30 lg:hidden border-t backdrop-blur-lg px-2 py-1.5"
+        style={{
+          backgroundColor: 'color-mix(in srgb, var(--bg-sidebar) 92%, transparent)',
+          borderColor: 'var(--border-subtle)',
+        }}
+        aria-label="Navegação rápida mobile"
+      >
+        <div className="grid grid-cols-5 items-center max-w-md mx-auto">
+          {[
+            { id: 'dashboard' as NavSection, label: 'Início' },
+            { id: 'transactions' as NavSection, label: 'Extrato' },
+          ].map((item) => {
+            const active = activeNav === item.id;
+            return (
+              <button
+                key={item.id}
+                onClick={() => setActiveNav(item.id)}
+                className="flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl cursor-pointer transition-colors"
+                style={{ color: active ? 'var(--accent-secondary)' : 'var(--text-muted)' }}
+              >
+                <NavIcon section={item.id} active={active} />
+                <span className="text-[10px] font-medium">{item.label}</span>
+              </button>
+            );
+          })}
+
+          {/* Central Floating Smart AI Button */}
+          <div className="flex justify-center">
+            <button
+              onClick={() => openQuickEntry('smart')}
+              className="-mt-6 w-12 h-12 rounded-2xl text-white flex items-center justify-center shadow-lg cursor-pointer active:scale-95 transition-transform"
+              style={{
+                backgroundColor: 'var(--accent-primary)',
+                boxShadow: '0 8px 20px -4px rgba(139, 92, 246, 0.55)',
+              }}
+              aria-label="Registro Inteligente"
+            >
+              <Sparkles size={20} strokeWidth={1.7} />
+            </button>
+          </div>
+
+          {[
+            { id: 'cards' as NavSection, label: 'Cartões' },
+            { id: 'goals' as NavSection, label: 'Metas' },
+          ].map((item) => {
+            const active = activeNav === item.id;
+            return (
+              <button
+                key={item.id}
+                onClick={() => setActiveNav(item.id)}
+                className="flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl cursor-pointer transition-colors"
+                style={{ color: active ? 'var(--accent-secondary)' : 'var(--text-muted)' }}
+              >
+                <NavIcon section={item.id} active={active} />
+                <span className="text-[10px] font-medium">{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      {/* Modals */}
+      <QuickEntryModal
+        open={quickEntryOpen}
+        onClose={() => setQuickEntryOpen(false)}
+        initialMode={quickEntryMode}
+      />
+      <CommandPalette
+        open={cmdOpen}
+        onClose={() => setCmdOpen(false)}
+        onOpenQuickEntry={() => openQuickEntry('smart')}
+      />
+
+      {/* Toast with Undo */}
+      {toast && (
+        <div
+          className="fixed bottom-20 lg:bottom-5 right-4 left-4 sm:left-auto sm:right-5 z-50 flex items-center justify-between sm:justify-start gap-3 px-4 py-3 rounded-2xl border text-xs font-medium animate-fade-up"
+          style={{
+            backgroundColor: 'var(--bg-card)',
+            borderColor: 'var(--border-strong)',
+            boxShadow: 'var(--shadow-modal)',
+          }}
+        >
+          <span>{toast.text}</span>
+          {toast.canUndo && (
+            <button
+              onClick={undoLastAction}
+              className="flex items-center gap-1 px-2.5 py-1 rounded-lg font-semibold cursor-pointer"
+              style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent-secondary)' }}
+            >
+              <RotateCcw size={12} /> Desfazer
+            </button>
+          )}
+          <button
+            onClick={dismissToast}
+            className="p-0.5 cursor-pointer"
+            style={{ color: 'var(--text-muted)' }}
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+};
+
+export function App() {
+  return (
+    <AuthProvider>
+      <FinanceProvider>
+        <VioraShell />
+      </FinanceProvider>
+    </AuthProvider>
+  );
+}
+
+export default App;

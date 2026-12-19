@@ -1,0 +1,237 @@
+import React from 'react';
+import { BankCard, BankInstitution, CardBrand } from '../types/finance';
+import { formatBRL } from '../utils/formatters';
+
+interface BankTheme {
+  label: string;
+  bgFrom: string;
+  bgTo: string;
+  accent: string;
+  textColor: string;
+  mark: string;
+}
+
+export const BANK_THEMES: Record<BankInstitution, BankTheme> = {
+  itau: {
+    label: 'Itaú',
+    bgFrom: '#1c1824',
+    bgTo: '#3a2210',
+    accent: '#ec7000',
+    textColor: '#ffffff',
+    mark: 'itaú',
+  },
+  nubank: {
+    label: 'Nubank',
+    bgFrom: '#4c0c7a',
+    bgTo: '#820ad1',
+    accent: '#d8b4fe',
+    textColor: '#ffffff',
+    mark: 'nu',
+  },
+  btg: {
+    label: 'BTG Pactual',
+    bgFrom: '#0a162c',
+    bgTo: '#162d54',
+    accent: '#60a5fa',
+    textColor: '#ffffff',
+    mark: 'BTG',
+  },
+  santander: {
+    label: 'Santander',
+    bgFrom: '#6e0d12',
+    bgTo: '#b8141c',
+    accent: '#fca5a5',
+    textColor: '#ffffff',
+    mark: 'Santander',
+  },
+  bradesco: {
+    label: 'Bradesco',
+    bgFrom: '#5c0c20',
+    bgTo: '#9c1434',
+    accent: '#fda4af',
+    textColor: '#ffffff',
+    mark: 'bradesco',
+  },
+  bb: {
+    label: 'Banco do Brasil',
+    bgFrom: '#172554',
+    bgTo: '#1e3a8a',
+    accent: '#facc15',
+    textColor: '#ffffff',
+    mark: 'BB',
+  },
+  caixa: {
+    label: 'Caixa',
+    bgFrom: '#0b3668',
+    bgTo: '#005ca9',
+    accent: '#f97316',
+    textColor: '#ffffff',
+    mark: 'CAIXA',
+  },
+  inter: {
+    label: 'Inter',
+    bgFrom: '#2b190c',
+    bgTo: '#b84b00',
+    accent: '#ff7a00',
+    textColor: '#ffffff',
+    mark: 'inter',
+  },
+  c6: {
+    label: 'C6 Bank',
+    bgFrom: '#141418',
+    bgTo: '#27272e',
+    accent: '#e4e4e7',
+    textColor: '#ffffff',
+    mark: 'C6',
+  },
+  outro: {
+    label: 'Viora',
+    bgFrom: '#241744',
+    bgTo: '#4c2889',
+    accent: '#c4b5fd',
+    textColor: '#ffffff',
+    mark: 'viora',
+  },
+};
+
+function renderBrandSvg(brand: CardBrand) {
+  if (brand === 'mastercard') {
+    return (
+      <svg width="36" height="22" viewBox="0 0 36 22" fill="none">
+        <circle cx="13" cy="11" r="9" fill="#EB001B" fillOpacity="0.88" />
+        <circle cx="23" cy="11" r="9" fill="#F79E1B" fillOpacity="0.88" />
+      </svg>
+    );
+  }
+  if (brand === 'visa') {
+    return (
+      <span className="font-display font-extrabold italic text-base tracking-tight text-white/95">
+        VISA
+      </span>
+    );
+  }
+  if (brand === 'elo') {
+    return (
+      <span className="font-display font-bold text-sm tracking-wide text-white/95">
+        elo
+      </span>
+    );
+  }
+  return (
+    <span className="font-display font-bold text-xs tracking-widest text-white/90">
+      AMEX
+    </span>
+  );
+}
+
+interface BankCardVisualProps {
+  card: BankCard | null;
+  displayLabel: string;
+  displayAmount: number;
+  subtitle?: string;
+  privacyMode?: boolean;
+  compact?: boolean;
+  onClick?: () => void;
+  selected?: boolean;
+}
+
+export const BankCardVisual: React.FC<BankCardVisualProps> = ({
+  card,
+  displayLabel,
+  displayAmount,
+  subtitle,
+  privacyMode = false,
+  compact = false,
+  onClick,
+  selected = false,
+}) => {
+  const theme = card ? BANK_THEMES[card.institution] : BANK_THEMES.outro;
+  const customBg = card?.color;
+
+  return (
+    <div
+      onClick={onClick}
+      className={`relative overflow-hidden rounded-[20px] select-none transition-all duration-200 flex flex-col justify-between aspect-[1.62/1] w-full ${
+        compact ? 'p-4' : 'p-4 sm:p-5'
+      } ${onClick ? 'cursor-pointer hover:-translate-y-0.5' : ''}`}
+      style={{
+        background: customBg
+          ? `linear-gradient(135deg, ${customBg} 0%, #171226 100%)`
+          : `linear-gradient(135deg, ${theme.bgFrom} 0%, ${theme.bgTo} 100%)`,
+        color: theme.textColor,
+        boxShadow: selected
+          ? `0 0 0 2px var(--accent-secondary), 0 12px 28px -10px rgba(0,0,0,0.45)`
+          : '0 10px 26px -12px rgba(0,0,0,0.45)',
+      }}
+    >
+      {/* Subtle geometric SVG accent */}
+      <svg
+        className="absolute -right-8 -bottom-10 w-40 h-40 opacity-[0.12] pointer-events-none"
+        viewBox="0 0 200 200"
+        fill="none"
+      >
+        <circle cx="100" cy="100" r="88" stroke={theme.accent} strokeWidth="18" />
+        <circle cx="100" cy="100" r="52" stroke="white" strokeWidth="10" />
+      </svg>
+
+      {/* Top Row: Institution + Contactless */}
+      <div className="flex items-center justify-between gap-2 relative z-10">
+        <div className="flex items-center gap-2 min-w-0">
+          <div
+            className="w-2 h-2 rounded-full shrink-0"
+            style={{ backgroundColor: theme.accent }}
+          />
+          <span className="font-display font-bold text-[13px] tracking-tight text-white/95 truncate">
+            {card ? card.name : 'Visão Consolidada'}
+          </span>
+        </div>
+
+        {/* Contactless SVG */}
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" className="text-white/60 shrink-0">
+          <path d="M8.5 15.5a5 5 0 0 0 0-7" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+          <path d="M12 18a8.5 8.5 0 0 0 0-12" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+          <path d="M15.5 20.5a12 12 0 0 0 0-17" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+        </svg>
+      </div>
+
+      {/* Middle: Amount */}
+      <div className="relative z-10 my-auto py-1">
+        <p className="text-[10px] font-medium uppercase tracking-wider text-white/65">
+          {displayLabel}
+        </p>
+        <p className={`font-display font-bold tabular-nums leading-tight ${compact ? 'text-lg' : 'text-[22px]'} mt-0.5`}>
+          {formatBRL(displayAmount, privacyMode)}
+        </p>
+        {subtitle && (
+          <p className="text-[10px] text-white/70 mt-0.5 truncate">{subtitle}</p>
+        )}
+      </div>
+
+      {/* Bottom Row: Digits / Metadata + Brand */}
+      <div className="flex items-end justify-between gap-2 relative z-10">
+        <div className="flex items-center gap-3 text-[11px] text-white/80 tabular-nums min-w-0">
+          {card ? (
+            <>
+              <span className="shrink-0">•••• {card.lastFour || '0000'}</span>
+              <span className="text-[10px] text-white/60 truncate">
+                Venc. {String(card.dueDay).padStart(2, '0')}
+              </span>
+            </>
+          ) : (
+            <span className="text-[10px] text-white/70 truncate">Todas as contas e cartões</span>
+          )}
+        </div>
+
+        <div className="shrink-0">
+          {card ? (
+            renderBrandSvg(card.brand)
+          ) : (
+            <span className="font-display font-bold text-xs tracking-wide text-violet-200">
+              viora.
+            </span>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

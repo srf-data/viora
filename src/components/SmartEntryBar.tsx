@@ -1,0 +1,1156 @@
+import React, { useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  Calendar,
+  Check,
+  CreditCard,
+  FileSpreadsheet,
+  Loader2,
+  MapPin,
+  Plus,
+  Repeat,
+  Sparkles,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
+import { useFinance } from '../store/financeStore';
+import { useAuth } from '../store/authStore';
+import { VioraDatePicker } from './ui/VioraDatePicker';
+import { VioraSelect } from './ui/VioraSelect';
+import { PaymentMethod, SmartParsedItem, TransactionType } from '../types/finance';
+import { parseNaturalLanguageInput } from '../utils/nlpParser';
+import { ImportedRowPreview, parseStatementFile } from '../utils/statementImporter';
+import { formatBRL, formatDateBR, generateId, getTodayISO, getYesterdayISO } from '../utils/formatters';
+
+interface SmartEntryBarProps {
+  onClose?: () => void;
+  initialMode?: 'smart' | 'manual' | 'import';
+  embedded?: boolean;
+}
+
+export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
+  onClose,
+  initialMode = 'smart',
+  embedded = false,
+}) => {
+  const {
+    accounts,
+    cards,
+    categories,
+    transactions,
+    addTransaction,
+    addTransactionsBatch,
+    addCategory,
+    privacyMode,
+  } = useFinance();
+
+  const { getAccessToken } = useAuth();
+  const [mode, setMode] = useState<'smart' | 'manual' | 'import'>(initialMode);
+
+  // Smart NLP / Gemini AI state
+  const [nlpText, setNlpText] = useState('');
+  const [parsedDrafts, setParsedDrafts] = useState<SmartParsedItem[]>([]);
+  const [hasParsed, setHasParsed] = useState(false);
+  const [aiLoading, setAiLoading] = useState(false);
+  const [parseSource, setParseSource] = useState<'gemini' | 'local' | null>(null);
+
+  // Geolocation state (explicit user opt-in)
+  const [locLoading, setLocLoading] = useState(false);
+  const [nearbyMerchant, setNearbyMerchant] = useState<string | null>(null);
+  const [locStatus, setLocStatus] = useState<string | null>(null);
+
+  // Manual form state
+  const [mType, setMType] = useState<TransactionType>('expense');
+  const [mDesc, setMDesc] = useState('');
+  const [mAmount, setMAmount] = useState('');
+  const [mDate, setMDate] = useState(getTodayISO());
+  const [mCategoryId, setMCategoryId] = useState('cat_alimentacao');
+  const [mSubcategory, setMSubcategory] = useState('');
+  const [mMethod, setMMethod] = useState<PaymentMethod>('credit');
+  const [mAccountId, setMAccountId] = useState(accounts[0]?.id ?? '');
+  const [mToAccountId, setMToAccountId] = useState(accounts[1]?.id ?? '');
+  const [mCardId, setMCardId] = useState(cards[0]?.id ?? '');
+  const [mInstallments, setMInstallments] = useState(1);
+  const [mRecurring, setMRecurring] = useState(false);
+  const [mMerchant, setMMerchant] = useState('');
+  const [mNotes, setMNotes] = useState('');
+  const [mTags, setMTags] = useState('');
+  const [mReceipt, setMReceipt] = useState('');
+  const [newCatName, setNewCatName] = useState('');
+  const [showNewCat, setShowNewCat] = useState(false);
+
+  // Import state
+  const [importRows, setImportRows] = useState<ImportedRowPreview[]>([]);
+  const [importError, setImportError] = useState<string | null>(null);
+  const [importAccountId, setImportAccountId] = useState(accounts[0]?.id ?? '');
+
+  const filteredCategories = useMemo(
+    () => categories.filter((c) => (mType === 'income' ? c.type === 'income' : c.type === 'expense')),
+    [categories, mType]
+  );
+
+  const activeCategoryObj = useMemo(
+    () => categories.find((c) => c.id === mCategoryId),
+    [categories, mCategoryId]
+  );
+
+  const handleInterpret = async (overrideText?: string) => {
+    const textToParse = (overrideText ?? nlpText).trim();
+    if (!textToParse) return;
+    setAiLoading(true);
+
+    try {
+      const token = await getAccessToken();
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (token) headers.Authorization = `Bearer ${token}`;
+
+      const resp = await fetch('/api/parse-transaction', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          text: textToParse,
+          todayISO: getTodayISO(),
+          categories: categories.map((c) => ({ id: c.id, name: c.name, type: c.type })),
+          cards: cards.map((c) => ({ id: c.id, name: c.name, institution: c.institution })),
+        }),
+      });
+
+      if (resp.ok) {
+        const json = await resp.json();
+        if (Array.isArray(json.items) && json.items.length > 0) {
+          const mapped: SmartParsedItem[] = json.items.map((it: any) => {
+            const validCard = cards.find((c) => c.id === it.cardId);
+            const validCat = categories.find((c) => c.id === it.categoryId);
+            return {
+              tempId: generateId('ai'),
+              description: String(it.description || 'Movimentação'),
+              amount: Math.abs(Number(it.amount) || 0),
+              type: it.type === 'income' ? 'income' : 'expense',
+              categoryId: validCat ? validCat.id : it.type === 'income' ? 'cat_rec_ativa' : 'cat_diversos',
+              date: /^\d{4}-\d{2}-\d{2}$/.test(it.date) ? it.date : getTodayISO(),
+              paymentMethod: (it.paymentMethod || (validCard ? 'credit' : 'pix')) as PaymentMethod,
+              cardId: validCard?.id,
+              accountId: validCard?.linkedAccountId ?? accounts[0]?.id,
+              merchant: nearbyMerchant || undefined,
+              installments: Number(it.installments) > 1 ? Number(it.installments) : undefined,
+              isRecurring: Boolean(it.isRecurring),
+              confidence: 0.98,
+            };
+          });
+          setParsedDrafts(mapped);
+          setParseSource('gemini');
+          setHasParsed(true);
+          return;
+        }
+      }
+    } catch {
+      // Fall back transparently to local NLP engine when server/API is offline
+    } finally {
+      setAiLoading(false);
+    }
+
+    const items = parseNaturalLanguageInput(textToParse, cards, accounts, categories, transactions);
+    if (nearbyMerchant) {
+      items.forEach((it) => {
+        if (!it.merchant) it.merchant = nearbyMerchant;
+      });
+    }
+    setParsedDrafts(items);
+    setParseSource('local');
+    setHasParsed(true);
+  };
+
+  const updateDraft = (tempId: string, patch: Partial<SmartParsedItem>) => {
+    setParsedDrafts((prev) => prev.map((d) => (d.tempId === tempId ? { ...d, ...patch } : d)));
+  };
+
+  const removeDraft = (tempId: string) => {
+    setParsedDrafts((prev) => prev.filter((d) => d.tempId !== tempId));
+  };
+
+  const handleConfirmSmart = () => {
+    if (parsedDrafts.length === 0) return;
+
+    const singleBatch: Parameters<typeof addTransactionsBatch>[0] = [];
+    for (const item of parsedDrafts) {
+      if (item.installments && item.installments > 1) {
+        addTransaction(
+          {
+            description: item.description,
+            amount: item.amount,
+            type: item.type,
+            categoryId: item.categoryId,
+            date: item.date,
+            status: 'completed',
+            paymentMethod: item.paymentMethod,
+            accountId: item.accountId ?? accounts[0]?.id,
+            cardId: item.cardId,
+            merchant: item.merchant,
+            tags: item.isRecurring ? ['recorrente'] : [],
+            isRecurring: item.isRecurring,
+            recurrenceInterval: item.isRecurring ? 'monthly' : undefined,
+          },
+          item.installments
+        );
+      } else {
+        singleBatch.push({
+          description: item.description,
+          amount: item.amount,
+          type: item.type,
+          categoryId: item.categoryId,
+          date: item.date,
+          status: 'completed',
+          paymentMethod: item.paymentMethod,
+          accountId: item.accountId ?? accounts[0]?.id,
+          cardId: item.cardId,
+          merchant: item.merchant,
+          tags: item.isRecurring ? ['recorrente'] : [],
+          isRecurring: item.isRecurring,
+          recurrenceInterval: item.isRecurring ? 'monthly' : undefined,
+        });
+      }
+    }
+
+    if (singleBatch.length > 0) {
+      addTransactionsBatch(singleBatch);
+    }
+
+    setNlpText('');
+    setParsedDrafts([]);
+    setHasParsed(false);
+    setNearbyMerchant(null);
+    onClose?.();
+  };
+
+  // Optional geolocation with explicit user action & graceful fallback
+  const handleDetectLocation = () => {
+    if (!('geolocation' in navigator)) {
+      setLocStatus('Geolocalização não suportada neste navegador.');
+      return;
+    }
+    setLocLoading(true);
+    setLocStatus(null);
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        try {
+          const { latitude, longitude } = pos.coords;
+          const resp = await fetch(
+            `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${latitude}&lon=${longitude}&zoom=18&addressdetails=1`
+          );
+          if (!resp.ok) throw new Error('Falha na consulta');
+          const data = await resp.json();
+          const commercial =
+            data?.name ||
+            data?.address?.shop ||
+            data?.address?.amenity ||
+            data?.address?.restaurant ||
+            data?.address?.supermarket ||
+            data?.address?.mall;
+
+          // Never assume residential address is a store
+          if (commercial && !data?.address?.house_number) {
+            setNearbyMerchant(String(commercial));
+            setMMerchant(String(commercial));
+            setLocStatus(null);
+          } else {
+            setNearbyMerchant(null);
+            setLocStatus('Nenhum estabelecimento comercial identificado com precisão aqui.');
+          }
+        } catch {
+          setNearbyMerchant(null);
+          setLocStatus('Não foi possível consultar estabelecimentos próximos agora.');
+        } finally {
+          setLocLoading(false);
+        }
+      },
+      () => {
+        setLocLoading(false);
+        setLocStatus('Permissão de localização não concedida. Campo mantido vazio.');
+      },
+      { timeout: 7000 }
+    );
+  };
+
+  const handleManualSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const numeric = parseFloat(mAmount.replace(/\./g, '').replace(',', '.'));
+    if (!mDesc.trim() || isNaN(numeric) || numeric <= 0) return;
+
+    addTransaction(
+      {
+        description: mDesc.trim(),
+        amount: numeric,
+        type: mType,
+        categoryId:
+          mType === 'transfer' || mType === 'invoice_payment'
+            ? 'cat_diversos'
+            : mCategoryId,
+        subcategory: mSubcategory || undefined,
+        date: mDate,
+        status: 'completed',
+        paymentMethod: mType === 'transfer' ? 'transfer' : mMethod,
+        accountId: mAccountId || accounts[0]?.id,
+        toAccountId: mType === 'transfer' ? mToAccountId : undefined,
+        cardId: mMethod === 'credit' && mType === 'expense' ? mCardId || cards[0]?.id : undefined,
+        merchant: mMerchant.trim() || undefined,
+        notes: mNotes.trim() || undefined,
+        tags: mTags
+          .split(',')
+          .map((t) => t.trim())
+          .filter(Boolean),
+        isRecurring: mRecurring,
+        recurrenceInterval: mRecurring ? 'monthly' : undefined,
+        receiptName: mReceipt || undefined,
+      },
+      mMethod === 'credit' && mType === 'expense' ? mInstallments : 1
+    );
+
+    setMDesc('');
+    setMAmount('');
+    setMMerchant('');
+    setMNotes('');
+    setMTags('');
+    setMReceipt('');
+    setMInstallments(1);
+    onClose?.();
+  };
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setImportError(null);
+    try {
+      const rows = await parseStatementFile(file, transactions);
+      if (rows.length === 0) {
+        setImportError('Nenhuma movimentação válida encontrada no arquivo. Verifique as colunas Data, Descrição e Valor.');
+      }
+      setImportRows(rows);
+    } catch {
+      setImportError('Não foi possível ler este arquivo. Envie um extrato CSV, OFX ou Excel (.xlsx).');
+    }
+  };
+
+  const handleConfirmImport = () => {
+    const selected = importRows.filter((r) => r.selected);
+    if (selected.length === 0) return;
+    addTransactionsBatch(
+      selected.map((r) => ({
+        description: r.description,
+        amount: r.amount,
+        type: r.type,
+        categoryId: r.type === 'income' ? 'cat_rec_ativa' : 'cat_diversos',
+        date: r.date,
+        status: 'completed',
+        paymentMethod: 'debit',
+        accountId: importAccountId || accounts[0]?.id,
+        tags: ['importado'],
+      }))
+    );
+    setImportRows([]);
+    onClose?.();
+  };
+
+  const handleQuickCreateCategory = () => {
+    if (!newCatName.trim()) return;
+    addCategory({
+      name: newCatName.trim(),
+      type: mType === 'income' ? 'income' : 'expense',
+      color: '#a78bfa',
+      icon: 'Tag',
+      subcategories: [],
+    });
+    setNewCatName('');
+    setShowNewCat(false);
+  };
+
+  return (
+    <div className={embedded ? 'space-y-4' : 'space-y-5'}>
+      {/* Mode Switcher */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div
+          className="inline-flex p-1 rounded-xl"
+          style={{ backgroundColor: 'var(--bg-muted)' }}
+        >
+          {[
+            { id: 'smart', label: 'Lançamento Inteligente', icon: Sparkles },
+            { id: 'manual', label: 'Formulário', icon: Plus },
+            { id: 'import', label: 'Importar CSV/OFX/Excel', icon: FileSpreadsheet },
+          ].map((tab) => {
+            const Icon = tab.icon;
+            const active = mode === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setMode(tab.id as typeof mode)}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all cursor-pointer"
+                style={{
+                  backgroundColor: active ? 'var(--bg-card)' : 'transparent',
+                  color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
+                }}
+              >
+                <Icon size={14} style={{ color: active ? 'var(--accent-secondary)' : undefined }} />
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <button
+          type="button"
+          onClick={handleDetectLocation}
+          disabled={locLoading}
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border transition-colors cursor-pointer"
+          style={{
+            backgroundColor: nearbyMerchant ? 'var(--accent-soft)' : 'var(--bg-card)',
+            borderColor: 'var(--border-subtle)',
+            color: nearbyMerchant ? 'var(--accent-secondary)' : 'var(--text-secondary)',
+          }}
+          title="Opcional: usar geolocalização para sugerir estabelecimento próximo"
+        >
+          {locLoading ? <Loader2 size={13} className="animate-spin" /> : <MapPin size={13} />}
+          {nearbyMerchant ? `Perto de: ${nearbyMerchant}` : 'Detectar local'}
+        </button>
+      </div>
+
+      {locStatus && (
+        <p className="text-[11px] px-1" style={{ color: 'var(--text-muted)' }}>
+          {locStatus}
+        </p>
+      )}
+
+      {/* MODE 1: SMART NATURAL LANGUAGE */}
+      {mode === 'smart' && (
+        <div className="space-y-4">
+          <div className="relative">
+            <textarea
+              rows={embedded ? 2 : 3}
+              value={nlpText}
+              onChange={(e) => {
+                setNlpText(e.target.value);
+                if (hasParsed) setHasParsed(false);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  handleInterpret();
+                }
+              }}
+              placeholder='Ex: "Hoje gastei 150 no mercado, 80 no shopping e 25 de Uber no Itaú" ou "Recebi 4500 de salário"'
+              className="viora-input w-full p-4 pr-32 text-sm resize-none leading-relaxed"
+            />
+            <button
+              type="button"
+              onClick={() => handleInterpret()}
+              disabled={!nlpText.trim() || aiLoading}
+              className="absolute right-3 bottom-3 px-3.5 py-2 rounded-xl text-xs font-semibold text-white flex items-center gap-1.5 disabled:opacity-40 cursor-pointer transition-opacity"
+              style={{ backgroundColor: 'var(--accent-primary)' }}
+            >
+              {aiLoading ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />}
+              {aiLoading ? 'Analisando...' : 'Interpretar'}
+            </button>
+          </div>
+
+          {/* Quick example pills */}
+          {!hasParsed && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                Exemplos rápidos:
+              </span>
+              {[
+                'Hoje gastei 150 no mercado, 80 no shopping e 25 de Uber no Itaú',
+                'Ontem paguei 120 de internet e 45 na farmácia no Nubank',
+                'Comprei fone 600 em 3x no BTG',
+                'Recebi 320 de dividendos',
+              ].map((ex) => (
+                <button
+                  key={ex}
+                  type="button"
+                  onClick={() => {
+                    setNlpText(ex);
+                    const items = parseNaturalLanguageInput(ex, cards, accounts, categories, transactions);
+                    setParsedDrafts(items);
+                    setHasParsed(true);
+                  }}
+                  className="text-[11px] px-2.5 py-1 rounded-lg border transition-colors cursor-pointer hover:opacity-90"
+                  style={{
+                    backgroundColor: 'var(--bg-muted)',
+                    borderColor: 'var(--border-subtle)',
+                    color: 'var(--text-secondary)',
+                  }}
+                >
+                  {ex}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* Parsed editable preview */}
+          {hasParsed && (
+            <div className="space-y-3 animate-fade-up">
+              {parsedDrafts.length === 0 ? (
+                <div
+                  className="p-4 rounded-xl border text-xs"
+                  style={{
+                    backgroundColor: 'var(--bg-muted)',
+                    borderColor: 'var(--border-subtle)',
+                    color: 'var(--text-secondary)',
+                  }}
+                >
+                  Não identifiquei valores numéricos na frase. Tente algo como{' '}
+                  <strong>"Gastei 85 no mercado no Nubank"</strong>.
+                </div>
+              ) : (
+                <>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold flex items-center gap-2" style={{ color: 'var(--text-primary)' }}>
+                      <span>
+                        {parsedDrafts.length}{' '}
+                        {parsedDrafts.length === 1
+                          ? 'movimentação identificada'
+                          : 'movimentações identificadas'}
+                      </span>
+                      {parseSource && (
+                        <span
+                          className="text-[10px] px-2 py-0.5 rounded-full font-semibold"
+                          style={{
+                            backgroundColor: parseSource === 'gemini' ? 'var(--accent-soft)' : 'var(--bg-muted)',
+                            color: parseSource === 'gemini' ? 'var(--accent-secondary)' : 'var(--text-muted)',
+                          }}
+                        >
+                          {parseSource === 'gemini' ? 'Gemini IA' : 'Motor Local'}
+                        </span>
+                      )}
+                    </span>
+                    <span className="text-xs font-semibold tabular-nums" style={{ color: 'var(--accent-secondary)' }}>
+                      Total:{' '}
+                      {formatBRL(
+                        parsedDrafts.reduce((s, d) => s + d.amount, 0),
+                        privacyMode
+                      )}
+                    </span>
+                  </div>
+
+                  <div className="space-y-2.5 max-h-[320px] overflow-y-auto pr-1">
+                    {parsedDrafts.map((draft) => (
+                      <div
+                        key={draft.tempId}
+                        className="p-3.5 rounded-2xl border space-y-2.5"
+                        style={{
+                          backgroundColor: 'var(--bg-card-elevated)',
+                          borderColor: 'var(--border-subtle)',
+                        }}
+                      >
+                        <div className="flex flex-wrap items-center gap-2">
+                          <VioraSelect
+                            compact
+                            value={draft.type}
+                            onChange={(val) =>
+                              updateDraft(draft.tempId, {
+                                type: val as 'income' | 'expense',
+                                categoryId: val === 'income' ? 'cat_rec_ativa' : 'cat_diversos',
+                              })
+                            }
+                            className="w-24"
+                            options={[
+                              { value: 'expense', label: 'Despesa', colorDot: '#fb7185' },
+                              { value: 'income', label: 'Receita', colorDot: '#34d399' },
+                            ]}
+                          />
+
+                          <input
+                            type="text"
+                            value={draft.description}
+                            onChange={(e) =>
+                              updateDraft(draft.tempId, { description: e.target.value })
+                            }
+                            className="viora-input flex-1 min-w-[140px] px-2.5 py-1 text-xs font-medium"
+                          />
+
+                          <div className="flex items-center gap-1">
+                            <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                              R$
+                            </span>
+                            <input
+                              type="number"
+                              step="0.01"
+                              value={draft.amount}
+                              onChange={(e) =>
+                                updateDraft(draft.tempId, {
+                                  amount: parseFloat(e.target.value) || 0,
+                                })
+                              }
+                              className="viora-input w-24 px-2 py-1 text-xs font-semibold tabular-nums"
+                            />
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => removeDraft(draft.tempId)}
+                            className="p-1.5 rounded-lg hover:opacity-80 cursor-pointer"
+                            style={{ color: 'var(--text-muted)' }}
+                            title="Remover item"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
+
+                        {/* Editable Tags Row */}
+                        <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                          <VioraSelect
+                            compact
+                            value={draft.categoryId}
+                            onChange={(val) => updateDraft(draft.tempId, { categoryId: val })}
+                            className="min-w-[130px]"
+                            options={categories
+                              .filter((c) => c.type === draft.type)
+                              .map((c) => ({ value: c.id, label: c.name, colorDot: c.color }))}
+                          />
+
+                          <VioraDatePicker
+                            compact
+                            clearable={false}
+                            value={draft.date}
+                            onChange={(val) => updateDraft(draft.tempId, { date: val })}
+                            className="w-[125px]"
+                          />
+
+                          <VioraSelect
+                            compact
+                            value={draft.cardId || draft.paymentMethod}
+                            onChange={(val) => {
+                              const card = cards.find((c) => c.id === val);
+                              if (card) {
+                                updateDraft(draft.tempId, {
+                                  cardId: card.id,
+                                  accountId: card.linkedAccountId,
+                                  paymentMethod: 'credit',
+                                });
+                              } else {
+                                updateDraft(draft.tempId, {
+                                  cardId: undefined,
+                                  paymentMethod: val as PaymentMethod,
+                                });
+                              }
+                            }}
+                            className="min-w-[135px]"
+                            options={[
+                              ...cards.map((c) => ({ value: c.id, label: `Cartão ${c.name}`, group: 'Cartões' })),
+                              { value: 'pix', label: 'Pix', group: 'Outras formas' },
+                              { value: 'debit', label: 'Débito', group: 'Outras formas' },
+                              { value: 'cash', label: 'Dinheiro', group: 'Outras formas' },
+                              { value: 'boleto', label: 'Boleto', group: 'Outras formas' },
+                              { value: 'transfer', label: 'Transferência', group: 'Outras formas' },
+                            ]}
+                          />
+
+                          {draft.installments && draft.installments > 1 && (
+                            <span
+                              className="px-2 py-0.5 rounded-md font-medium"
+                              style={{
+                                backgroundColor: 'var(--accent-soft)',
+                                color: 'var(--accent-secondary)',
+                              }}
+                            >
+                              {draft.installments}x parcelas
+                            </span>
+                          )}
+
+                          {draft.isRecurring && (
+                            <span
+                              className="px-2 py-0.5 rounded-md font-medium flex items-center gap-1"
+                              style={{
+                                backgroundColor: 'var(--income-soft)',
+                                color: 'var(--income)',
+                              }}
+                            >
+                              <Repeat size={10} /> Mensal
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="flex items-center justify-end gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setParsedDrafts([]);
+                        setHasParsed(false);
+                      }}
+                      className="px-3.5 py-2 rounded-xl text-xs font-medium cursor-pointer"
+                      style={{ color: 'var(--text-secondary)' }}
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleConfirmSmart}
+                      className="px-4 py-2 rounded-xl text-xs font-semibold text-white flex items-center gap-1.5 cursor-pointer"
+                      style={{ backgroundColor: 'var(--accent-primary)' }}
+                    >
+                      <Check size={15} />
+                      Confirmar {parsedDrafts.length}{' '}
+                      {parsedDrafts.length === 1 ? 'lançamento' : 'lançamentos'}
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* MODE 2: CONVENTIONAL FORM */}
+      {mode === 'manual' && (
+        <form onSubmit={handleManualSubmit} className="space-y-4">
+          <div className="grid grid-cols-4 gap-1.5 p-1 rounded-xl" style={{ backgroundColor: 'var(--bg-muted)' }}>
+            {[
+              { id: 'expense', label: 'Despesa' },
+              { id: 'income', label: 'Receita' },
+              { id: 'transfer', label: 'Transferência' },
+              { id: 'invoice_payment', label: 'Pagar Fatura' },
+            ].map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => {
+                  const next = t.id as TransactionType;
+                  setMType(next);
+                  if (next === 'income') setMCategoryId('cat_rec_ativa');
+                  else if (next === 'expense') setMCategoryId('cat_alimentacao');
+                }}
+                className="py-1.5 text-xs font-medium rounded-lg transition-all cursor-pointer"
+                style={{
+                  backgroundColor: mType === t.id ? 'var(--bg-card)' : 'transparent',
+                  color: mType === t.id ? 'var(--text-primary)' : 'var(--text-secondary)',
+                }}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <label className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                Descrição
+              </label>
+              <input
+                type="text"
+                required
+                value={mDesc}
+                onChange={(e) => setMDesc(e.target.value)}
+                placeholder="Ex: Supermercado, Salário, Fatura Itaú"
+                className="viora-input w-full px-3 py-2 text-sm"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                Valor (R$)
+              </label>
+              <input
+                type="text"
+                required
+                value={mAmount}
+                onChange={(e) => setMAmount(e.target.value)}
+                placeholder="0,00"
+                className="viora-input w-full px-3 py-2 text-sm tabular-nums"
+              />
+            </div>
+          </div>
+
+          {/* Date shortcuts */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <div className="flex items-center justify-between">
+                <label className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                  Data
+                </label>
+                <div className="flex gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setMDate(getTodayISO())}
+                    className="text-[10px] px-2 py-0.5 rounded-md cursor-pointer"
+                    style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent-secondary)' }}
+                  >
+                    Hoje
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMDate(getYesterdayISO())}
+                    className="text-[10px] px-2 py-0.5 rounded-md cursor-pointer"
+                    style={{ backgroundColor: 'var(--bg-muted)', color: 'var(--text-secondary)' }}
+                  >
+                    Ontem
+                  </button>
+                </div>
+              </div>
+              <VioraDatePicker
+                clearable={false}
+                value={mDate}
+                onChange={setMDate}
+              />
+            </div>
+
+            {mType !== 'transfer' && mType !== 'invoice_payment' && (
+              <div className="space-y-1">
+                <div className="flex items-center justify-between">
+                  <label className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                    Categoria
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setShowNewCat((v) => !v)}
+                    className="text-[10px] cursor-pointer"
+                    style={{ color: 'var(--accent-secondary)' }}
+                  >
+                    + Nova
+                  </button>
+                </div>
+                {showNewCat ? (
+                  <div className="flex gap-1.5">
+                    <input
+                      type="text"
+                      value={newCatName}
+                      onChange={(e) => setNewCatName(e.target.value)}
+                      placeholder="Nome da categoria"
+                      className="viora-input flex-1 px-2.5 py-1.5 text-xs"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleQuickCreateCategory}
+                      className="px-2.5 py-1.5 rounded-lg text-xs text-white cursor-pointer"
+                      style={{ backgroundColor: 'var(--accent-primary)' }}
+                    >
+                      Criar
+                    </button>
+                  </div>
+                ) : (
+                  <VioraSelect
+                    value={mCategoryId}
+                    onChange={(val) => {
+                      setMCategoryId(val);
+                      setMSubcategory('');
+                    }}
+                    options={filteredCategories.map((c) => ({
+                      value: c.id,
+                      label: c.name,
+                      colorDot: c.color,
+                    }))}
+                  />
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Subcategory & Payment Method */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            {activeCategoryObj && activeCategoryObj.subcategories.length > 0 && mType !== 'transfer' && (
+              <div className="space-y-1">
+                <label className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                  Subcategoria
+                </label>
+                <VioraSelect
+                  value={mSubcategory}
+                  onChange={setMSubcategory}
+                  options={[
+                    { value: '', label: 'Opcional' },
+                    ...activeCategoryObj.subcategories.map((sub) => ({ value: sub, label: sub })),
+                  ]}
+                />
+              </div>
+            )}
+
+            <div className="space-y-1">
+              <label className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                {mType === 'transfer' ? 'Conta de origem' : 'Conta'}
+              </label>
+              <VioraSelect
+                value={mAccountId}
+                onChange={setMAccountId}
+                options={accounts.map((a) => ({ value: a.id, label: a.name, colorDot: a.color }))}
+              />
+            </div>
+
+            {mType === 'transfer' ? (
+              <div className="space-y-1">
+                <label className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                  Conta de destino
+                </label>
+                <VioraSelect
+                  value={mToAccountId}
+                  onChange={setMToAccountId}
+                  options={accounts.map((a) => ({ value: a.id, label: a.name, colorDot: a.color }))}
+                />
+              </div>
+            ) : (
+              <div className="space-y-1">
+                <label className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                  Forma de pagamento
+                </label>
+                <VioraSelect
+                  value={mMethod}
+                  onChange={(v) => setMMethod(v as PaymentMethod)}
+                  options={[
+                    { value: 'credit', label: 'Cartão de Crédito' },
+                    { value: 'debit', label: 'Cartão de Débito' },
+                    { value: 'pix', label: 'Pix' },
+                    { value: 'boleto', label: 'Boleto' },
+                    { value: 'transfer', label: 'Transferência' },
+                    { value: 'cash', label: 'Dinheiro' },
+                  ]}
+                />
+              </div>
+            )}
+          </div>
+
+          {mMethod === 'credit' && mType === 'expense' && cards.length > 0 && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <label className="text-[11px] font-medium flex items-center gap-1" style={{ color: 'var(--text-secondary)' }}>
+                  <CreditCard size={12} /> Cartão
+                </label>
+                <VioraSelect
+                  value={mCardId}
+                  onChange={setMCardId}
+                  options={cards.map((c) => ({
+                    value: c.id,
+                    label: `${c.name} (•••• ${c.lastFour || '0000'})`,
+                  }))}
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                  Parcelamento
+                </label>
+                <VioraSelect
+                  value={String(mInstallments)}
+                  onChange={(v) => setMInstallments(Number(v))}
+                  options={[1, 2, 3, 4, 5, 6, 8, 10, 12].map((n) => ({
+                    value: String(n),
+                    label: n === 1 ? 'À vista (1x)' : `${n}x sem juros`,
+                  }))}
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Optional metadata */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <input
+              type="text"
+              value={mMerchant}
+              onChange={(e) => setMMerchant(e.target.value)}
+              placeholder="Estabelecimento (opcional)"
+              className="viora-input px-3 py-2 text-xs"
+            />
+            <input
+              type="text"
+              value={mTags}
+              onChange={(e) => setMTags(e.target.value)}
+              placeholder="Tags separadas por vírgula"
+              className="viora-input px-3 py-2 text-xs"
+            />
+            <label
+              className="viora-input px-3 py-2 text-xs flex items-center gap-1.5 cursor-pointer truncate"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              <Upload size={13} />
+              <span className="truncate">{mReceipt || 'Anexar comprovante'}</span>
+              <input
+                type="file"
+                className="hidden"
+                accept="image/*,.pdf"
+                onChange={(e) => setMReceipt(e.target.files?.[0]?.name ?? '')}
+              />
+            </label>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <label className="flex items-center gap-2 text-xs cursor-pointer" style={{ color: 'var(--text-secondary)' }}>
+              <input
+                type="checkbox"
+                checked={mRecurring}
+                onChange={(e) => setMRecurring(e.target.checked)}
+                className="accent-violet-500 rounded"
+              />
+              Despesa / receita recorrente (assinatura mensal)
+            </label>
+
+            <button
+              type="submit"
+              className="px-5 py-2.5 rounded-xl text-xs font-semibold text-white cursor-pointer"
+              style={{ backgroundColor: 'var(--accent-primary)' }}
+            >
+              Salvar movimentação
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* MODE 3: IMPORT CSV / OFX / EXCEL */}
+      {mode === 'import' && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-3">
+            <label
+              className="flex-1 min-w-[220px] border-2 border-dashed rounded-2xl p-5 text-center cursor-pointer transition-colors"
+              style={{ borderColor: 'var(--border-strong)', backgroundColor: 'var(--bg-muted)' }}
+            >
+              <Upload size={22} className="mx-auto mb-2" style={{ color: 'var(--accent-secondary)' }} />
+              <p className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
+                Clique para selecionar extrato CSV, OFX ou Excel (.xlsx)
+              </p>
+              <p className="text-[11px] mt-1" style={{ color: 'var(--text-muted)' }}>
+                O Viora identifica duplicidades automaticamente antes de salvar.
+              </p>
+              <input
+                type="file"
+                accept=".csv,.ofx,.xlsx,.xls"
+                onChange={handleFileChange}
+                className="hidden"
+              />
+            </label>
+          </div>
+
+          {importError && (
+            <div className="p-3 rounded-xl text-xs" style={{ backgroundColor: 'var(--expense-soft)', color: 'var(--expense)' }}>
+              {importError}
+            </div>
+          )}
+
+          {importRows.length > 0 && (
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold">
+                  {importRows.length} registros lidos ({importRows.filter((r) => r.isPossibleDuplicate).length}{' '}
+                  possíveis duplicidades desmarcadas)
+                </span>
+                <VioraSelect
+                  compact
+                  align="right"
+                  value={importAccountId}
+                  onChange={setImportAccountId}
+                  className="min-w-[160px]"
+                  options={accounts.map((a) => ({ value: a.id, label: `Destino: ${a.name}` }))}
+                />
+              </div>
+
+              <div className="max-h-56 overflow-y-auto rounded-xl border" style={{ borderColor: 'var(--border-subtle)' }}>
+                <table className="w-full text-xs">
+                  <thead style={{ backgroundColor: 'var(--bg-muted)', color: 'var(--text-secondary)' }}>
+                    <tr>
+                      <th className="p-2 text-left">Sel.</th>
+                      <th className="p-2 text-left">Data</th>
+                      <th className="p-2 text-left">Descrição</th>
+                      <th className="p-2 text-right">Valor</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {importRows.map((row) => (
+                      <tr key={row.tempId} className="border-t" style={{ borderColor: 'var(--border-subtle)' }}>
+                        <td className="p-2">
+                          <input
+                            type="checkbox"
+                            checked={row.selected}
+                            onChange={(e) =>
+                              setImportRows((prev) =>
+                                prev.map((r) =>
+                                  r.tempId === row.tempId ? { ...r, selected: e.target.checked } : r
+                                )
+                              )
+                            }
+                            className="accent-violet-500"
+                          />
+                        </td>
+                        <td className="p-2 tabular-nums">{formatDateBR(row.date)}</td>
+                        <td className="p-2">
+                          <div className="flex items-center gap-1.5">
+                            <span>{row.description}</span>
+                            {row.isPossibleDuplicate && (
+                              <span
+                                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px]"
+                                style={{ backgroundColor: 'var(--warning-soft)', color: 'var(--warning)' }}
+                              >
+                                <AlertTriangle size={10} /> Duplicidade?
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td
+                          className="p-2 text-right font-semibold tabular-nums"
+                          style={{ color: row.type === 'income' ? 'var(--income)' : 'var(--expense)' }}
+                        >
+                          {row.type === 'income' ? '+' : '-'} {formatBRL(row.amount, privacyMode)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setImportRows([])}
+                  className="px-3 py-2 text-xs rounded-xl cursor-pointer"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  Limpar
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmImport}
+                  className="px-4 py-2 text-xs font-semibold text-white rounded-xl cursor-pointer"
+                  style={{ backgroundColor: 'var(--accent-primary)' }}
+                >
+                  Importar {importRows.filter((r) => r.selected).length} selecionados
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
+
+export const QuickEntryModal: React.FC<{
+  open: boolean;
+  onClose: () => void;
+  initialMode?: 'smart' | 'manual' | 'import';
+}> = ({ open, onClose, initialMode = 'smart' }) => {
+  if (!open) return null;
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-2xl viora-card p-6 animate-fade-up max-h-[90vh] overflow-y-auto"
+        style={{ boxShadow: 'var(--shadow-modal)' }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between mb-4">
+          <div>
+            <h3 className="font-display text-lg font-bold">Nova movimentação</h3>
+            <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+              Digite naturalmente, use o formulário ou importe seu extrato.
+            </p>
+          </div>
+          <button
+            onClick={onClose}
+            className="p-2 rounded-xl cursor-pointer"
+            style={{ backgroundColor: 'var(--bg-muted)', color: 'var(--text-secondary)' }}
+          >
+            <X size={16} />
+          </button>
+        </div>
+        <SmartEntryBar onClose={onClose} initialMode={initialMode} />
+      </div>
+    </div>
+  );
+};

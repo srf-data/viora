@@ -1,0 +1,361 @@
+import React, { useState } from 'react';
+import { ArrowRight, Eye, EyeOff, Loader2, Lock, Mail, Moon, ShieldCheck, Sparkles, Sun, User } from 'lucide-react';
+import { useAuth } from '../store/authStore';
+import { useFinance } from '../store/financeStore';
+import { VioraLogo } from './VioraLogo';
+
+export const AuthScreen: React.FC = () => {
+  const { login, register, enterDemo, isCloudMode } = useAuth();
+  const { theme, toggleTheme } = useFinance();
+
+  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setInfo(null);
+    setSubmitting(true);
+
+    try {
+      if (mode === 'login') {
+        const res = await login(email, password);
+        if (!res.ok) setError(res.error ?? 'Erro ao entrar.');
+      } else {
+        if (password !== confirmPassword) {
+          setError('As senhas não coincidem.');
+          return;
+        }
+        const res = await register(name, email, password);
+        if (!res.ok) setError(res.error ?? 'Erro ao cadastrar.');
+        else if (res.info) {
+          setInfo(res.info);
+          setMode('login');
+        }
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div
+      className="min-h-screen w-full flex flex-col lg:flex-row relative overflow-hidden"
+      style={{ backgroundColor: 'var(--bg-app)' }}
+    >
+      {/* Top right theme toggle */}
+      <button
+        onClick={toggleTheme}
+        className="absolute top-5 right-5 z-20 p-2.5 rounded-xl border transition-colors cursor-pointer"
+        style={{
+          backgroundColor: 'var(--bg-card)',
+          borderColor: 'var(--border-subtle)',
+          color: 'var(--text-secondary)',
+        }}
+        title={theme === 'dark' ? 'Alternar para tema claro' : 'Alternar para tema escuro'}
+      >
+        {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
+      </button>
+
+      {/* Left Brand Panel */}
+      <div
+        className="hidden lg:flex lg:w-[46%] flex-col justify-between p-12 border-r relative"
+        style={{
+          backgroundColor: 'var(--bg-sidebar)',
+          borderColor: 'var(--border-subtle)',
+        }}
+      >
+        <VioraLogo size="lg" />
+
+        <div className="max-w-md space-y-6">
+          <div
+            className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium"
+            style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent-secondary)' }}
+          >
+            <Sparkles size={14} />
+            Gestão financeira pessoal inteligente
+          </div>
+
+          <h1
+            className="font-display text-4xl font-bold leading-tight tracking-tight"
+            style={{ color: 'var(--text-primary)' }}
+          >
+            Sua vida financeira, em equilíbrio.
+          </h1>
+
+          <p className="text-sm leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+            Transforme planilhas complexas em clareza diária. Lance gastos em linguagem natural,
+            acompanhe faturas de múltiplos bancos e projete sua independência financeira em um só
+            lugar.
+          </p>
+
+          <div className="grid grid-cols-2 gap-3 pt-2">
+            {[
+              { label: 'Lançamento natural', desc: 'Digite como fala e confirme em 1 clique' },
+              { label: 'Cartões & Faturas', desc: '9 bancos brasileiros com projeção real' },
+              { label: 'Controle & Metas', desc: 'Previsto × Realizado e Independenciômetro' },
+              { label: '100% Privado', desc: 'Seus dados salvos localmente por conta' },
+            ].map((feat) => (
+              <div
+                key={feat.label}
+                className="p-3.5 rounded-2xl border"
+                style={{
+                  backgroundColor: 'var(--bg-card)',
+                  borderColor: 'var(--border-subtle)',
+                }}
+              >
+                <div className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
+                  {feat.label}
+                </div>
+                <div className="text-[11px] mt-1 leading-snug" style={{ color: 'var(--text-muted)' }}>
+                  {feat.desc}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+          © {new Date().getFullYear()} Viora • Moeda BRL • Formato Brasileiro
+        </p>
+      </div>
+
+      {/* Right Auth Form Panel */}
+      <div className="flex-1 flex items-center justify-center p-6 sm:p-10">
+        <div className="w-full max-w-[420px] space-y-6 animate-fade-up">
+          <div className="lg:hidden flex justify-center mb-4">
+            <VioraLogo size="lg" showTagline />
+          </div>
+
+          <div className="viora-card p-7 sm:p-8 space-y-6">
+            {/* Tabs Login / Cadastro */}
+            <div
+              className="grid grid-cols-2 p-1 rounded-xl"
+              style={{ backgroundColor: 'var(--bg-muted)' }}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('login');
+                  setError(null);
+                }}
+                className="py-2 text-sm font-medium rounded-lg transition-all cursor-pointer"
+                style={{
+                  backgroundColor: mode === 'login' ? 'var(--bg-card)' : 'transparent',
+                  color: mode === 'login' ? 'var(--text-primary)' : 'var(--text-secondary)',
+                  boxShadow: mode === 'login' ? '0 1px 4px rgba(0,0,0,0.12)' : 'none',
+                }}
+              >
+                Entrar
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('register');
+                  setError(null);
+                }}
+                className="py-2 text-sm font-medium rounded-lg transition-all cursor-pointer"
+                style={{
+                  backgroundColor: mode === 'register' ? 'var(--bg-card)' : 'transparent',
+                  color: mode === 'register' ? 'var(--text-primary)' : 'var(--text-secondary)',
+                  boxShadow: mode === 'register' ? '0 1px 4px rgba(0,0,0,0.12)' : 'none',
+                }}
+              >
+                Criar conta
+              </button>
+            </div>
+
+            <div>
+              <h2 className="font-display text-xl font-bold" style={{ color: 'var(--text-primary)' }}>
+                {mode === 'login' ? 'Bem-vindo de volta' : 'Crie sua conta no Viora'}
+              </h2>
+              <p className="text-xs mt-1" style={{ color: 'var(--text-secondary)' }}>
+                {mode === 'login'
+                  ? 'Acesse seu painel financeiro com segurança.'
+                  : 'Comece gratuitamente com sua conta pessoal isolada.'}
+              </p>
+            </div>
+
+            {error && (
+              <div
+                className="px-3.5 py-2.5 rounded-xl text-xs font-medium border"
+                style={{
+                  backgroundColor: 'var(--expense-soft)',
+                  borderColor: 'rgba(244,63,94,0.28)',
+                  color: 'var(--expense)',
+                }}
+              >
+                {error}
+              </div>
+            )}
+
+            {info && (
+              <div
+                className="px-3.5 py-2.5 rounded-xl text-xs font-medium border"
+                style={{
+                  backgroundColor: 'var(--income-soft)',
+                  borderColor: 'rgba(52,211,153,0.3)',
+                  color: 'var(--income)',
+                }}
+              >
+                {info}
+              </div>
+            )}
+
+            <form onSubmit={handleSubmit} className="space-y-4">
+              {mode === 'register' && (
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+                    Nome completo
+                  </label>
+                  <div className="relative">
+                    <User
+                      size={16}
+                      className="absolute left-3.5 top-1/2 -translate-y-1/2"
+                      style={{ color: 'var(--text-muted)' }}
+                    />
+                    <input
+                      type="text"
+                      required
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      placeholder="Como prefere ser chamado?"
+                      className="viora-input w-full pl-10 pr-3.5 py-2.5 text-sm"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+                  E-mail
+                </label>
+                <div className="relative">
+                  <Mail
+                    size={16}
+                    className="absolute left-3.5 top-1/2 -translate-y-1/2"
+                    style={{ color: 'var(--text-muted)' }}
+                  />
+                  <input
+                    type="email"
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="voce@exemplo.com"
+                    className="viora-input w-full pl-10 pr-3.5 py-2.5 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+                  Senha
+                </label>
+                <div className="relative">
+                  <Lock
+                    size={16}
+                    className="absolute left-3.5 top-1/2 -translate-y-1/2"
+                    style={{ color: 'var(--text-muted)' }}
+                  />
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    minLength={6}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Mínimo 6 caracteres"
+                    className="viora-input w-full pl-10 pr-10 py-2.5 text-sm"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((v) => !v)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 cursor-pointer"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </button>
+                </div>
+              </div>
+
+              {mode === 'register' && (
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+                    Confirmar senha
+                  </label>
+                  <div className="relative">
+                    <Lock
+                      size={16}
+                      className="absolute left-3.5 top-1/2 -translate-y-1/2"
+                      style={{ color: 'var(--text-muted)' }}
+                    />
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      required
+                      minLength={6}
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      placeholder="Repita sua senha"
+                      className="viora-input w-full pl-10 pr-3.5 py-2.5 text-sm"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={submitting}
+                className="w-full py-2.5 px-4 rounded-xl text-sm font-semibold text-white flex items-center justify-center gap-2 transition-opacity hover:opacity-95 disabled:opacity-60 cursor-pointer"
+                style={{ backgroundColor: 'var(--accent-primary)' }}
+              >
+                {submitting ? (
+                  <Loader2 size={16} className="animate-spin" />
+                ) : (
+                  <>
+                    {mode === 'login' ? 'Entrar no Viora' : 'Criar minha conta'}
+                    <ArrowRight size={16} />
+                  </>
+                )}
+              </button>
+            </form>
+
+            {isCloudMode && (
+              <div className="flex items-center justify-center gap-1.5 text-[11px]" style={{ color: 'var(--income)' }}>
+                <ShieldCheck size={13} />
+                <span>Autenticação segura & criptografada (Supabase)</span>
+              </div>
+            )}
+
+            <div className="relative flex items-center py-1">
+              <div className="flex-grow border-t" style={{ borderColor: 'var(--border-subtle)' }} />
+              <span className="px-3 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                ou valide rapidamente
+              </span>
+              <div className="flex-grow border-t" style={{ borderColor: 'var(--border-subtle)' }} />
+            </div>
+
+            <button
+              type="button"
+              onClick={enterDemo}
+              className="w-full py-2.5 px-4 rounded-xl text-xs font-semibold border flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              style={{
+                backgroundColor: 'var(--accent-soft)',
+                borderColor: 'var(--border-strong)',
+                color: 'var(--accent-secondary)',
+              }}
+            >
+              <Sparkles size={15} />
+              Entrar com Conta Demonstração (dados de exemplo)
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
