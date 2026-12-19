@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Copy, Plus, Search, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpDown, Copy, Plus, Search, Trash2 } from 'lucide-react';
 import { useFinance } from '../store/financeStore';
 import { VioraSelect } from '../components/ui/VioraSelect';
 import { formatBRL, formatDateBR } from '../utils/formatters';
@@ -7,6 +7,8 @@ import { formatBRL, formatDateBR } from '../utils/formatters';
 interface TransactionsPageProps {
   onOpenQuickEntry: (mode?: 'smart' | 'manual' | 'import') => void;
 }
+
+type SortKey = 'date' | 'amount' | 'description' | 'category' | 'status';
 
 export const TransactionsPage: React.FC<TransactionsPageProps> = ({ onOpenQuickEntry }) => {
   const {
@@ -23,25 +25,55 @@ export const TransactionsPage: React.FC<TransactionsPageProps> = ({ onOpenQuickE
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | 'income' | 'expense' | 'transfer'>('all');
   const [catFilter, setCatFilter] = useState('all');
+  const [sortKey, setSortKey] = useState<SortKey>('date');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
+
+  const toggleSort = (key: SortKey) => {
+    if (sortKey === key) {
+      setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortKey(key);
+      setSortDir(key === 'description' || key === 'category' ? 'asc' : 'desc');
+    }
+  };
+
+  const renderSortIcon = (key: SortKey) => {
+    if (sortKey !== key) return <ArrowUpDown size={11} className="opacity-45" />;
+    return sortDir === 'asc' ? (
+      <ArrowUp size={11} style={{ color: 'var(--accent-secondary)' }} />
+    ) : (
+      <ArrowDown size={11} style={{ color: 'var(--accent-secondary)' }} />
+    );
+  };
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return transactions
-      .filter((t) => {
-        if (typeFilter !== 'all' && t.type !== typeFilter) return false;
-        if (catFilter !== 'all' && t.categoryId !== catFilter) return false;
-        if (
-          q &&
-          !t.description.toLowerCase().includes(q) &&
-          !t.merchant?.toLowerCase().includes(q) &&
-          !t.tags.some((tag) => tag.toLowerCase().includes(q))
-        ) {
-          return false;
-        }
-        return true;
-      })
-      .sort((a, b) => b.date.localeCompare(a.date));
-  }, [transactions, search, typeFilter, catFilter]);
+    const list = transactions.filter((t) => {
+      if (typeFilter !== 'all' && t.type !== typeFilter) return false;
+      if (catFilter !== 'all' && t.categoryId !== catFilter) return false;
+      if (
+        q &&
+        !t.description.toLowerCase().includes(q) &&
+        !t.merchant?.toLowerCase().includes(q) &&
+        !t.notes?.toLowerCase().includes(q) &&
+        !t.tags.some((tag) => tag.toLowerCase().includes(q))
+      ) {
+        return false;
+      }
+      return true;
+    });
+
+    const mult = sortDir === 'asc' ? 1 : -1;
+    return [...list].sort((a, b) => {
+      if (sortKey === 'date') return a.date.localeCompare(b.date) * mult;
+      if (sortKey === 'amount') return (a.amount - b.amount) * mult;
+      if (sortKey === 'description') return a.description.localeCompare(b.description, 'pt-BR') * mult;
+      if (sortKey === 'status') return a.status.localeCompare(b.status) * mult;
+      const catA = categories.find((c) => c.id === a.categoryId)?.name ?? '';
+      const catB = categories.find((c) => c.id === b.categoryId)?.name ?? '';
+      return catA.localeCompare(catB, 'pt-BR') * mult;
+    });
+  }, [transactions, categories, search, typeFilter, catFilter, sortKey, sortDir]);
 
   return (
     <div className="space-y-5 animate-fade-up">
@@ -107,6 +139,25 @@ export const TransactionsPage: React.FC<TransactionsPageProps> = ({ onOpenQuickE
           options={[
             { value: 'all', label: 'Todas as categorias' },
             ...categories.map((c) => ({ value: c.id, label: c.name, colorDot: c.color })),
+          ]}
+        />
+
+        <VioraSelect
+          value={`${sortKey}:${sortDir}`}
+          onChange={(val) => {
+            const [k, d] = val.split(':');
+            setSortKey(k as SortKey);
+            setSortDir(d as 'asc' | 'desc');
+          }}
+          className="min-w-[165px]"
+          options={[
+            { value: 'date:desc', label: 'Data: mais recente' },
+            { value: 'date:asc', label: 'Data: mais antiga' },
+            { value: 'amount:desc', label: 'Valor: maior → menor' },
+            { value: 'amount:asc', label: 'Valor: menor → maior' },
+            { value: 'description:asc', label: 'Descrição: A → Z' },
+            { value: 'category:asc', label: 'Categoria: A → Z' },
+            { value: 'status:desc', label: 'Status: Pendentes primeiro' },
           ]}
         />
       </div>
@@ -214,12 +265,32 @@ export const TransactionsPage: React.FC<TransactionsPageProps> = ({ onOpenQuickE
                     className="text-left border-b"
                     style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
                   >
-                    <th className="pb-3 pr-4 font-medium">Descrição</th>
-                    <th className="pb-3 px-3 font-medium">Categoria</th>
+                    <th className="pb-3 pr-4 font-medium">
+                      <button type="button" onClick={() => toggleSort('description')} className="inline-flex items-center gap-1 cursor-pointer hover:text-[var(--text-primary)]">
+                        Descrição {renderSortIcon('description')}
+                      </button>
+                    </th>
+                    <th className="pb-3 px-3 font-medium">
+                      <button type="button" onClick={() => toggleSort('category')} className="inline-flex items-center gap-1 cursor-pointer hover:text-[var(--text-primary)]">
+                        Categoria {renderSortIcon('category')}
+                      </button>
+                    </th>
                     <th className="pb-3 px-3 font-medium">Conta / Cartão</th>
-                    <th className="pb-3 px-3 font-medium whitespace-nowrap">Data</th>
-                    <th className="pb-3 px-4 font-medium text-right whitespace-nowrap">Valor</th>
-                    <th className="pb-3 px-4 font-medium text-center whitespace-nowrap">Status</th>
+                    <th className="pb-3 px-3 font-medium whitespace-nowrap">
+                      <button type="button" onClick={() => toggleSort('date')} className="inline-flex items-center gap-1 cursor-pointer hover:text-[var(--text-primary)]">
+                        Data {renderSortIcon('date')}
+                      </button>
+                    </th>
+                    <th className="pb-3 px-4 font-medium text-right whitespace-nowrap">
+                      <button type="button" onClick={() => toggleSort('amount')} className="inline-flex items-center gap-1 cursor-pointer hover:text-[var(--text-primary)] ml-auto">
+                        Valor {renderSortIcon('amount')}
+                      </button>
+                    </th>
+                    <th className="pb-3 px-4 font-medium text-center whitespace-nowrap">
+                      <button type="button" onClick={() => toggleSort('status')} className="inline-flex items-center gap-1 cursor-pointer hover:text-[var(--text-primary)] mx-auto">
+                        Status {renderSortIcon('status')}
+                      </button>
+                    </th>
                     <th className="pb-3 pl-3 font-medium text-right whitespace-nowrap">Ações</th>
                   </tr>
                 </thead>

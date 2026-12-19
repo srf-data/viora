@@ -82,9 +82,10 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
   const [showNewCat, setShowNewCat] = useState(false);
 
   // Import state
-  const [importRows, setImportRows] = useState<ImportedRowPreview[]>([]);
+  const [importRows, setImportRows] = useState<Array<ImportedRowPreview & { categoryId?: string }>>([]);
   const [importError, setImportError] = useState<string | null>(null);
   const [importAccountId, setImportAccountId] = useState(accounts[0]?.id ?? '');
+  const [categorizingImport, setCategorizingImport] = useState(false);
 
   const filteredCategories = useMemo(
     () => categories.filter((c) => (mType === 'income' ? c.type === 'income' : c.type === 'expense')),
@@ -347,6 +348,43 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
     }
   };
 
+  const handleCategorizeImportWithAI = async () => {
+    if (importRows.length === 0) return;
+    setCategorizingImport(true);
+    try {
+      const token = await getAccessToken();
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (token) headers.Authorization = `Bearer ${token}`;
+
+      const resp = await fetch('/api/parse-transaction', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          action: 'categorize_batch',
+          categories: categories.map((c) => ({ id: c.id, name: c.name, type: c.type })),
+          descriptions: importRows.slice(0, 100).map((r) => ({ description: r.description, type: r.type })),
+        }),
+      });
+      if (resp.ok) {
+        const json = await resp.json();
+        const map = new Map<number, string>();
+        for (const m of json.mappings ?? []) {
+          if (categories.some((c) => c.id === m.categoryId)) {
+            map.set(m.index, m.categoryId);
+          }
+        }
+        setImportRows((prev) =>
+          prev.map((row, idx) => ({
+            ...row,
+            categoryId: map.get(idx) ?? row.categoryId,
+          }))
+        );
+      }
+    } finally {
+      setCategorizingImport(false);
+    }
+  };
+
   const handleConfirmImport = () => {
     const selected = importRows.filter((r) => r.selected);
     if (selected.length === 0) return;
@@ -355,7 +393,7 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
         description: r.description,
         amount: r.amount,
         type: r.type,
-        categoryId: r.type === 'income' ? 'cat_rec_ativa' : 'cat_diversos',
+        categoryId: r.categoryId || (r.type === 'income' ? 'cat_rec_ativa' : 'cat_diversos'),
         date: r.date,
         status: 'completed',
         paymentMethod: 'debit',
@@ -666,16 +704,20 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
                             ]}
                           />
 
-                          {draft.installments && draft.installments > 1 && (
-                            <span
-                              className="px-2 py-0.5 rounded-md font-medium"
-                              style={{
-                                backgroundColor: 'var(--accent-soft)',
-                                color: 'var(--accent-secondary)',
+                          {draft.type === 'expense' && (
+                            <VioraSelect
+                              compact
+                              value={String(draft.installments ?? 1)}
+                              onChange={(v) => {
+                                const n = Number(v);
+                                updateDraft(draft.tempId, { installments: n > 1 ? n : undefined });
                               }}
-                            >
-                              {draft.installments}x parcelas
-                            </span>
+                              className="w-[82px]"
+                              options={[1, 2, 3, 4, 5, 6, 8, 10, 12, 18, 24].map((n) => ({
+                                value: String(n),
+                                label: n === 1 ? 'À vista' : `${n}x`,
+                              }))}
+                            />
                           )}
 
                           {draft.isRecurring && (
@@ -962,9 +1004,9 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
                 <VioraSelect
                   value={String(mInstallments)}
                   onChange={(v) => setMInstallments(Number(v))}
-                  options={[1, 2, 3, 4, 5, 6, 8, 10, 12].map((n) => ({
+                  options={[1, 2, 3, 4, 5, 6, 8, 10, 12, 18, 24].map((n) => ({
                     value: String(n),
-                    label: n === 1 ? 'À vista (1x)' : `${n}x sem juros`,
+                    label: n === 1 ? 'À vista (1x)' : `${n}x (divide por mês)`,
                   }))}
                 />
               </div>
@@ -1061,14 +1103,30 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
                   {importRows.length} registros lidos ({importRows.filter((r) => r.isPossibleDuplicate).length}{' '}
                   possíveis duplicidades desmarcadas)
                 </span>
-                <VioraSelect
-                  compact
-                  align="right"
-                  value={importAccountId}
-                  onChange={setImportAccountId}
-                  className="min-w-[160px]"
-                  options={accounts.map((a) => ({ value: a.id, label: `Destino: ${a.name}` }))}
-                />
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleCategorizeImportWithAI}
+                    disabled={categorizingImport}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[11px] font-semibold border cursor-pointer disabled:opacity-50"
+                    style={{
+                      backgroundColor: 'var(--accent-soft)',
+                      borderColor: 'var(--border-strong)',
+                      color: 'var(--accent-secondary)',
+                    }}
+                  >
+                    {categorizingImport ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}
+                    Categorizar com IA
+                  </button>
+                  <VioraSelect
+                    compact
+                    align="right"
+                    value={importAccountId}
+                    onChange={setImportAccountId}
+                    className="min-w-[160px]"
+                    options={accounts.map((a) => ({ value: a.id, label: `Destino: ${a.name}` }))}
+                  />
+                </div>
               </div>
 
               <div className="max-h-56 overflow-y-auto rounded-xl border" style={{ borderColor: 'var(--border-subtle)' }}>

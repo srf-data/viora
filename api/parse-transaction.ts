@@ -49,7 +49,52 @@ export default async function handler(req: any, res: any) {
     return res.status(429).json({ error: 'Limite de requisições atingido. Aguarde 1 minuto.' });
   }
 
-  const { text, todayISO, categories = [], cards = [] } = req.body || {};
+  const { action = 'parse', text, todayISO, categories = [], cards = [], descriptions = [] } = req.body || {};
+
+  // MODE B: Batch AI categorization for imported CSV/OFX/Excel bank statements (preserves exact file amounts/dates)
+  if (action === 'categorize_batch') {
+    if (!Array.isArray(descriptions) || descriptions.length === 0 || descriptions.length > 100) {
+      return res.status(400).json({ error: 'Lista de descrições inválida (1 a 100 itens).' });
+    }
+    try {
+      const ai = new GoogleGenAI({ apiKey });
+      const catList = Array.isArray(categories)
+        ? categories.map((c: any) => `${c.id}: ${c.name} (${c.type})`).join(', ')
+        : '';
+      const numbered = descriptions.map((d: any, i: number) => `${i}: [${d.type}] ${String(d.description).slice(0, 120)}`).join('\n');
+
+      const prompt = `Classifique cada lançamento de extrato bancário brasileiro abaixo no categoryId exato mais adequado da lista.
+Categorias disponíveis: ${catList}.
+Retorne um array JSON com { index, categoryId } para cada linha.
+
+Lançamentos:
+${numbered}`;
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-3.5-flash-lite',
+        contents: prompt,
+        config: {
+          responseMimeType: 'application/json',
+          responseJsonSchema: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                index: { type: Type.INTEGER },
+                categoryId: { type: Type.STRING },
+              },
+              required: ['index', 'categoryId'],
+            },
+          },
+        },
+      });
+      const parsed = JSON.parse(response.text || '[]');
+      return res.status(200).json({ mappings: Array.isArray(parsed) ? parsed : [] });
+    } catch (err: any) {
+      return res.status(500).json({ error: 'Erro ao categorizar extrato com IA.', detail: err?.message });
+    }
+  }
+
   if (typeof text !== 'string' || text.trim().length < 2 || text.length > 600) {
     return res.status(400).json({ error: 'Texto inválido (máximo 600 caracteres).' });
   }
