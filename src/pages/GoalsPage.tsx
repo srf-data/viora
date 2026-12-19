@@ -559,9 +559,9 @@ export const GoalsPage: React.FC = () => {
                     fontSize: '12px',
                   }}
                 />
-                <Area type="monotone" dataKey="Otimista" stroke="#34d399" strokeWidth={1.8} strokeDasharray="4 4" fill="none" />
-                <Area type="monotone" dataKey="Seu Plano" stroke="#8b5cf6" strokeWidth={2.2} fill="url(#simGrad)" />
-                <Area type="monotone" dataKey="Conservador" stroke="#94a3b8" strokeWidth={1.5} fill="none" />
+                <Area type="monotone" dataKey="Otimista" stroke="#34d399" strokeWidth={1.8} strokeDasharray="4 4" fill="none" isAnimationActive={false} />
+                <Area type="monotone" dataKey="Seu Plano" stroke="#8b5cf6" strokeWidth={2.2} fill="url(#simGrad)" isAnimationActive={false} />
+                <Area type="monotone" dataKey="Conservador" stroke="#94a3b8" strokeWidth={1.5} fill="none" isAnimationActive={false} />
               </AreaChart>
             </ResponsiveContainer>
           </div>

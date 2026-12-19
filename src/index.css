@@ -136,7 +136,7 @@ input[type='number'] {
 @keyframes fadeSlideUp {
   from {
     opacity: 0;
-    transform: translateY(8px);
+    transform: translateY(10px);
   }
   to {
     opacity: 1;
@@ -144,8 +144,36 @@ input[type='number'] {
   }
 }
 
+@keyframes vioraShimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
 .animate-fade-up {
-  animation: fadeSlideUp 220ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: fadeSlideUp 280ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.viora-stagger-1 { animation: fadeSlideUp 320ms cubic-bezier(0.16, 1, 0.3, 1) 30ms both; }
+.viora-stagger-2 { animation: fadeSlideUp 320ms cubic-bezier(0.16, 1, 0.3, 1) 80ms both; }
+.viora-stagger-3 { animation: fadeSlideUp 320ms cubic-bezier(0.16, 1, 0.3, 1) 130ms both; }
+.viora-stagger-4 { animation: fadeSlideUp 320ms cubic-bezier(0.16, 1, 0.3, 1) 180ms both; }
+.viora-stagger-5 { animation: fadeSlideUp 320ms cubic-bezier(0.16, 1, 0.3, 1) 230ms both; }
+.viora-stagger-6 { animation: fadeSlideUp 320ms cubic-bezier(0.16, 1, 0.3, 1) 280ms both; }
+
+.viora-skeleton {
+  background: linear-gradient(
+    90deg,
+    var(--bg-muted) 25%,
+    var(--bg-hover) 50%,
+    var(--bg-muted) 75%
+  );
+  background-size: 200% 100%;
+  animation: vioraShimmer 1.5s ease-in-out infinite;
+  border-radius: 10px;
 }
 
 /* Ensure Recharts tooltips are always readable in Dark and Light modes */

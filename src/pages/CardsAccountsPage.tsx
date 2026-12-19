@@ -363,7 +363,7 @@ export const CardsAccountsPage: React.FC = () => {
                       fontSize: '12px',
                     }}
                   />
-                  <Bar dataKey="amount" name="Fatura estimada" fill="#8b5cf6" radius={[8, 8, 0, 0]} maxBarSize={36} />
+                  <Bar dataKey="amount" name="Fatura estimada" fill="#8b5cf6" radius={[8, 8, 0, 0]} maxBarSize={36} isAnimationActive={false} />
                 </BarChart>
               </ResponsiveContainer>
             </div>

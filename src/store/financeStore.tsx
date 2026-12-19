@@ -119,6 +119,7 @@ interface FinanceContextValue {
   addSavedPlace: (name: string, defaultCategoryId?: string) => void;
   deleteSavedPlace: (id: string) => void;
 
+  cloudLoading: boolean;
   syncStatus: 'local' | 'syncing' | 'synced' | 'error';
 
   totalInvestmentsValue: number;
@@ -198,6 +199,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
   const [data, setData] = useState<PersistedUserData>(createEmptyUserData);
   const [cloudHydrated, setCloudHydrated] = useState(false);
+  const [cloudLoading, setCloudLoading] = useState(false);
   const [syncStatus, setSyncStatus] = useState<'local' | 'syncing' | 'synced' | 'error'>('local');
   const [undoStack, setUndoStack] = useState<Transaction[][]>([]);
   const [toast, setToast] = useState<ToastMessage | null>(null);
@@ -258,6 +260,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     if (isSupabaseConfigured && supabase && user.isCloud && !user.isDemo) {
       let cancelled = false;
+      setCloudLoading(true);
       supabase
         .from('viora_user_state')
         .select('data')
@@ -282,6 +285,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
             });
           }
           setSyncStatus('synced');
+          setCloudLoading(false);
           setCloudHydrated(true);
         });
       return () => {
@@ -289,6 +293,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       };
     } else {
       setSyncStatus('local');
+      setCloudLoading(false);
       setCloudHydrated(true);
     }
 
@@ -850,6 +855,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         savedPlaces,
         addSavedPlace,
         deleteSavedPlace,
+        cloudLoading,
         syncStatus,
         totalInvestmentsValue,
         totalNetWorth,

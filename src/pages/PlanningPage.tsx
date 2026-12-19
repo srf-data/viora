@@ -539,9 +539,9 @@ export const PlanningPage: React.FC = () => {
                       fontSize: '12px',
                     }}
                   />
-                  <Area type="monotone" dataKey="Receitas" stroke="#8b5cf6" strokeWidth={2} fill="url(#gradRec)" />
-                  <Area type="monotone" dataKey="Despesas" stroke="#fb7185" strokeWidth={2} fill="none" />
-                  <Area type="monotone" dataKey="Economia" stroke="#34d399" strokeWidth={2} fill="url(#gradEco)" />
+                  <Area type="monotone" dataKey="Receitas" stroke="#8b5cf6" strokeWidth={2} fill="url(#gradRec)" isAnimationActive={false} />
+                  <Area type="monotone" dataKey="Despesas" stroke="#fb7185" strokeWidth={2} fill="none" isAnimationActive={false} />
+                  <Area type="monotone" dataKey="Economia" stroke="#34d399" strokeWidth={2} fill="url(#gradEco)" isAnimationActive={false} />
                 </AreaChart>
               </ResponsiveContainer>
             </div>

@@ -23,6 +23,7 @@ import { FinanceProvider, useFinance } from './store/financeStore';
 import { AuthScreen } from './components/AuthScreen';
 import { VioraLogo } from './components/VioraLogo';
 import { NavIcon } from './components/NavIcons';
+import { AppBootSkeleton, DashboardSkeleton } from './components/ui/VioraSkeleton';
 import { QuickEntryModal } from './components/SmartEntryBar';
 import { CommandPalette } from './components/CommandPalette';
 import { DashboardPage } from './pages/DashboardPage';
@@ -49,7 +50,7 @@ const NAV_ITEMS: Array<{
 ];
 
 const VioraShell: React.FC = () => {
-  const { user, logout } = useAuth();
+  const { user, authLoading, logout } = useAuth();
   const {
     theme,
     toggleTheme,
@@ -62,6 +63,7 @@ const VioraShell: React.FC = () => {
     undoLastAction,
     loadDemoData,
     clearAllData,
+    cloudLoading,
     syncStatus,
   } = useFinance();
 
@@ -98,6 +100,10 @@ const VioraShell: React.FC = () => {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
+
+  if (authLoading) {
+    return <AppBootSkeleton />;
+  }
 
   if (!user) {
     return <AuthScreen />;
@@ -413,14 +419,20 @@ const VioraShell: React.FC = () => {
         </header>
 
         {/* Page Body */}
-        <main className="flex-1 p-4 pb-24 lg:pb-6 sm:p-6 max-w-[1600px] w-full mx-auto">
-          {activeNav === 'dashboard' && <DashboardPage onOpenQuickEntry={openQuickEntry} />}
-          {activeNav === 'transactions' && <TransactionsPage onOpenQuickEntry={openQuickEntry} />}
-          {activeNav === 'cards' && <CardsAccountsPage />}
-          {activeNav === 'planning' && <PlanningPage />}
-          {activeNav === 'goals' && <GoalsPage />}
-          {activeNav === 'calendar' && <CalendarPage onOpenQuickEntry={openQuickEntry} />}
-          {activeNav === 'investments' && <InvestmentsPage />}
+        <main key={activeNav} className="flex-1 p-4 pb-24 lg:pb-6 sm:p-6 max-w-[1600px] w-full mx-auto">
+          {cloudLoading ? (
+            <DashboardSkeleton />
+          ) : (
+            <>
+              {activeNav === 'dashboard' && <DashboardPage onOpenQuickEntry={openQuickEntry} />}
+              {activeNav === 'transactions' && <TransactionsPage onOpenQuickEntry={openQuickEntry} />}
+              {activeNav === 'cards' && <CardsAccountsPage />}
+              {activeNav === 'planning' && <PlanningPage />}
+              {activeNav === 'goals' && <GoalsPage />}
+              {activeNav === 'calendar' && <CalendarPage onOpenQuickEntry={openQuickEntry} />}
+              {activeNav === 'investments' && <InvestmentsPage />}
+            </>
+          )}
         </main>
       </div>
 

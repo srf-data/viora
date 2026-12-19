@@ -687,10 +687,11 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
                 badgeColor: 'var(--accent-secondary)',
                 icon: TrendingUp,
               },
-            ].map((kpi) => {
+            ].map((kpi, idx) => {
               const Icon = kpi.icon;
+              const staggerClass = `viora-stagger-${idx + 1}`;
               return (
-                <div key={kpi.label} className="viora-card viora-card-hover p-4 space-y-3 min-w-0">
+                <div key={kpi.label} className={`viora-card viora-card-hover p-4 space-y-3 min-w-0 ${staggerClass}`}>
                   <div className="flex items-center justify-between gap-2">
                     <div
                       className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0"
@@ -719,7 +720,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
           </div>
 
           {/* Cashflow / Previsto vs Realizado Chart */}
-          <div className="viora-card p-5 space-y-4">
+          <div className="viora-card p-5 space-y-4 viora-stagger-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="text-sm font-semibold">
@@ -816,7 +817,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
                         );
                       }}
                     />
-                    <Bar dataKey="income" name="Receitas" fill="#7c3aed" radius={[6, 6, 0, 0]} maxBarSize={26}>
+                    <Bar dataKey="income" name="Receitas" fill="#7c3aed" radius={[6, 6, 0, 0]} maxBarSize={26} isAnimationActive={false}>
                       <LabelList
                         dataKey="income"
                         position="top"
@@ -825,7 +826,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
                         style={{ fill: 'var(--text-secondary)', fontSize: 9.5, fontWeight: 500 }}
                       />
                     </Bar>
-                    <Bar dataKey="expenseNeg" name="Despesas" fill="#c4b5fd" radius={[6, 6, 0, 0]} maxBarSize={26}>
+                    <Bar dataKey="expenseNeg" name="Despesas" fill="#c4b5fd" radius={[6, 6, 0, 0]} maxBarSize={26} isAnimationActive={false}>
                       <LabelList
                         dataKey="expenseAbs"
                         content={(props) => {
@@ -892,7 +893,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
                         fontSize: '12px',
                       }}
                     />
-                    <Bar dataKey="Previsto" fill="#4c3b7c" radius={[6, 6, 0, 0]} maxBarSize={24}>
+                    <Bar dataKey="Previsto" fill="#4c3b7c" radius={[6, 6, 0, 0]} maxBarSize={24} isAnimationActive={false}>
                       <LabelList
                         dataKey="Previsto"
                         position="top"
@@ -901,7 +902,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
                         style={{ fill: 'var(--text-muted)', fontSize: 9.5, fontWeight: 500 }}
                       />
                     </Bar>
-                    <Bar dataKey="Realizado" fill="#a78bfa" radius={[6, 6, 0, 0]} maxBarSize={24}>
+                    <Bar dataKey="Realizado" fill="#a78bfa" radius={[6, 6, 0, 0]} maxBarSize={24} isAnimationActive={false}>
                       <LabelList
                         dataKey="Realizado"
                         position="top"
@@ -1086,6 +1087,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
                         outerRadius={78}
                         paddingAngle={3}
                         stroke="none"
+                        isAnimationActive={false}
                       >
                         {categoryBreakdown.map((entry) => (
                           <Cell key={entry.id} fill={entry.color} />
@@ -1216,7 +1218,20 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
             </div>
 
             <div className="space-y-2.5">
-              {displayedInsights.map((ins, i) => (
+              {aiInsightsLoading ? (
+                [1, 2, 3].map((i) => (
+                  <div
+                    key={i}
+                    className="p-3 rounded-xl border space-y-2"
+                    style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-card-elevated)' }}
+                  >
+                    <div className="viora-skeleton h-3 w-32" />
+                    <div className="viora-skeleton h-2.5 w-full" />
+                    <div className="viora-skeleton h-2.5 w-3/4" />
+                  </div>
+                ))
+              ) : (
+                displayedInsights.map((ins, i) => (
                 <div
                   key={i}
                   className="p-3 rounded-xl border space-y-1"
@@ -1238,7 +1253,8 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
                     {ins.detail}
                   </p>
                 </div>
-              ))}
+                ))
+              )}
             </div>
           </div>
         </div>

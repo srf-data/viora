@@ -654,6 +654,7 @@ export const InvestmentsPage: React.FC = () => {
                           outerRadius={86}
                           paddingAngle={3}
                           stroke="none"
+                          isAnimationActive={false}
                         >
                           {portfolioStats.allocation.map((entry) => (
                             <Cell key={entry.id} fill={entry.color} />
@@ -734,7 +735,7 @@ export const InvestmentsPage: React.FC = () => {
                       itemStyle={{ color: 'var(--text-primary)' }}
                       labelStyle={{ color: 'var(--text-secondary)', fontWeight: 600 }}
                     />
-                    <Bar dataKey="Aportado" fill="#4c3b7c" radius={[6, 6, 0, 0]} maxBarSize={26}>
+                    <Bar dataKey="Aportado" fill="#4c3b7c" radius={[6, 6, 0, 0]} maxBarSize={26} isAnimationActive={false}>
                       <LabelList
                         dataKey="Aportado"
                         position="top"
@@ -743,7 +744,7 @@ export const InvestmentsPage: React.FC = () => {
                         style={{ fill: 'var(--text-muted)', fontSize: 9.5, fontWeight: 500 }}
                       />
                     </Bar>
-                    <Bar dataKey="Atual" fill="#a78bfa" radius={[6, 6, 0, 0]} maxBarSize={26}>
+                    <Bar dataKey="Atual" fill="#a78bfa" radius={[6, 6, 0, 0]} maxBarSize={26} isAnimationActive={false}>
                       <LabelList
                         dataKey="Atual"
                         position="top"
