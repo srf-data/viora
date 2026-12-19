@@ -91,6 +91,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
   const [statTab, setStatTab] = useState<'expense' | 'income'>('expense');
   const [aiInsights, setAiInsights] = useState<Array<{ title: string; detail: string; tone: 'good' | 'warn' | 'info' }> | null>(null);
   const [aiInsightsLoading, setAiInsightsLoading] = useState(false);
+  const [aiInsightsError, setAiInsightsError] = useState<string | null>(null);
 
   const now = new Date();
   const currentYM = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
@@ -317,6 +318,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
 
   const handleGenerateAiInsights = async () => {
     setAiInsightsLoading(true);
+    setAiInsightsError(null);
     try {
       const token = await getAccessToken();
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -349,8 +351,12 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
         const json = await resp.json();
         if (Array.isArray(json.insights) && json.insights.length > 0) {
           setAiInsights(json.insights);
+          return;
         }
       }
+      setAiInsightsError('Análise por Gemini IA disponível em produção (Vercel). Exibindo insights locais.');
+    } catch {
+      setAiInsightsError('Não foi possível conectar à Gemini IA agora. Exibindo insights locais.');
     } finally {
       setAiInsightsLoading(false);
     }
@@ -1044,6 +1050,12 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
         <div className="md:col-span-12 lg:col-auto grid grid-cols-1 md:grid-cols-3 lg:grid-cols-1 gap-4 content-start min-w-0">
           {/* Statistics Donut (like Statistic card in referencia.jpg) */}
           <div className="viora-card p-4 sm:p-5 space-y-3.5">
+            {aiInsightsError && (
+              <p className="text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+                {aiInsightsError}
+              </p>
+            )}
+
             <div className="space-y-2.5">
               <h3 className="text-sm font-semibold">Distribuição</h3>
               <div className="grid grid-cols-2 p-1 rounded-xl" style={{ backgroundColor: 'var(--bg-muted)' }}>
@@ -1216,6 +1228,12 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
                 {aiInsights ? 'Atualizar IA' : 'Analisar IA'}
               </button>
             </div>
+
+            {aiInsightsError && (
+              <p className="text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+                {aiInsightsError}
+              </p>
+            )}
 
             <div className="space-y-2.5">
               {aiInsightsLoading ? (

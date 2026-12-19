@@ -439,7 +439,7 @@ export const OperationalCostsTab: React.FC = () => {
             value={newTicker}
             onChange={(e) => setNewTicker(e.target.value)}
             placeholder="Ticker (ex: PETR4)"
-            className="viora-input px-3 py-1.5 text-xs uppercase w-32"
+            className="viora-input px-3 py-1.5 text-xs uppercase w-40"
           />
           <input
             type="number"

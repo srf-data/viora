@@ -709,6 +709,11 @@ export const InvestmentsPage: React.FC = () => {
                   Compare o capital investido com a valorização atual em cada classe de ativo.
                 </p>
               </div>
+              {portfolioStats.allocation.length === 0 ? (
+                <p className="text-xs py-16 text-center" style={{ color: 'var(--text-muted)' }}>
+                  Adicione ativos para comparar o capital aportado com a valorização atual.
+                </p>
+              ) : (
               <div className="h-[275px]">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={portfolioStats.allocation} margin={{ top: 22, right: 10, left: 4, bottom: 4 }}>
@@ -756,6 +761,7 @@ export const InvestmentsPage: React.FC = () => {
                   </BarChart>
                 </ResponsiveContainer>
               </div>
+              )}
             </div>
           </div>
         </div>
