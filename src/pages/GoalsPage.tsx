@@ -1,12 +1,15 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Calendar,
   Link2,
+  Pencil,
   Plus,
   Sparkles,
   Target,
   Trash2,
   TrendingUp,
+  X,
 } from 'lucide-react';
 import {
   Area,
@@ -72,6 +75,77 @@ export const GoalsPage: React.FC = () => {
   // Simulator controls
   const [simExtraMonthly, setSimExtraMonthly] = useState(0);
   const [simAnnualRate, setSimAnnualRate] = useState<number | null>(null);
+
+  // Edit goal modal state
+  const [editingGoal, setEditingGoal] = useState<FinancialGoal | null>(null);
+  const [eName, setEName] = useState('');
+  const [eTarget, setETarget] = useState('');
+  const [eCurrent, setECurrent] = useState('');
+  const [eDeadline, setEDeadline] = useState('');
+  const [ePriority, setEPriority] = useState<'alta' | 'media' | 'baixa'>('alta');
+  const [eMonthly, setEMonthly] = useState('');
+  const [eReturn, setEReturn] = useState('');
+  const [eLinkedId, setELinkedId] = useState('');
+  const [eColor, setEColor] = useState(GOAL_COLORS[0]);
+
+  useEffect(() => {
+    if (!editingGoal) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setEditingGoal(null);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [editingGoal]);
+
+  const openEditGoal = (goal: FinancialGoal) => {
+    setEditingGoal(goal);
+    setEName(goal.name);
+    setETarget(String(goal.targetAmount.toFixed(2)).replace('.', ','));
+    setECurrent(String(goal.currentAmount.toFixed(2)).replace('.', ','));
+    setEDeadline(goal.deadline);
+    setEPriority(goal.priority);
+    setEMonthly(String(goal.monthlyContribution.toFixed(2)).replace('.', ','));
+    setEReturn(String(goal.expectedAnnualReturn));
+    setELinkedId(goal.linkedInvestmentId ?? '');
+    setEColor(goal.color);
+  };
+
+  const handleSaveEditGoal = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingGoal || !eName.trim()) return;
+    const parseNum = (s: string) => {
+      const c = s.replace(/[R$\s%]/g, '').trim();
+      if (!c) return 0;
+      if (c.includes(',') && c.includes('.')) return parseFloat(c.replace(/\./g, '').replace(',', '.')) || 0;
+      return parseFloat(c.replace(',', '.')) || 0;
+    };
+    const target = parseNum(eTarget);
+    if (target <= 0) return;
+
+    const linkedInv = eLinkedId ? investments.find((a) => a.id === eLinkedId) : undefined;
+    const currentVal = linkedInv
+      ? Math.round(linkedInv.quantity * linkedInv.currentPrice * 100) / 100
+      : Math.max(0, parseNum(eCurrent));
+
+    updateGoal({
+      ...editingGoal,
+      name: eName.trim(),
+      targetAmount: target,
+      currentAmount: currentVal,
+      deadline: eDeadline || editingGoal.deadline,
+      priority: ePriority,
+      monthlyContribution: Math.max(0, parseNum(eMonthly)),
+      expectedAnnualReturn: Math.max(0, parseNum(eReturn)),
+      linkedInvestmentId: linkedInv?.id,
+      linkedInvestment: linkedInv
+        ? linkedInv.broker
+          ? `${linkedInv.ticker} (${linkedInv.broker})`
+          : linkedInv.ticker
+        : undefined,
+      color: eColor,
+    });
+    setEditingGoal(null);
+  };
 
   const activeGoal: FinancialGoal | null = useMemo(
     () => goals.find((g) => g.id === selectedGoalId) ?? goals[0] ?? null,
@@ -442,6 +516,17 @@ export const GoalsPage: React.FC = () => {
                     <button
                       onClick={(e) => {
                         e.stopPropagation();
+                        openEditGoal(goal);
+                      }}
+                      className="p-1 rounded-lg hover:bg-[var(--bg-muted)] cursor-pointer"
+                      style={{ color: 'var(--accent-secondary)' }}
+                      title="Editar meta"
+                    >
+                      <Pencil size={13} />
+                    </button>
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
                         deleteGoal(goal.id);
                       }}
                       className="p-1 rounded-lg hover:bg-[var(--bg-muted)] cursor-pointer"
@@ -656,6 +741,186 @@ export const GoalsPage: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Edit Goal Modal (Portal-rendered for always-centered viewport positioning) */}
+      {editingGoal &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[9000] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
+            onClick={() => setEditingGoal(null)}
+          >
+            <form
+              onSubmit={handleSaveEditGoal}
+              className="w-full max-w-lg max-h-[90vh] overflow-y-auto viora-card p-5 sm:p-6 space-y-4 animate-fade-up"
+              style={{ boxShadow: 'var(--shadow-modal)' }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="font-display text-base font-bold">Editar Meta</h3>
+                <button
+                  type="button"
+                  onClick={() => setEditingGoal(null)}
+                  className="p-1.5 rounded-lg hover:bg-[var(--bg-muted)] cursor-pointer"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <div className="sm:col-span-2 space-y-1">
+                  <label className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                    Nome da meta / sonho
+                  </label>
+                  <input
+                    required
+                    type="text"
+                    value={eName}
+                    onChange={(e) => setEName(e.target.value)}
+                    className="viora-input w-full px-3 py-2 text-xs"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                    Valor necessário (R$)
+                  </label>
+                  <input
+                    required
+                    type="text"
+                    value={eTarget}
+                    onChange={(e) => setETarget(e.target.value)}
+                    className="viora-input w-full px-3 py-2 text-xs tabular-nums"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                    Já acumulado (R$)
+                  </label>
+                  <input
+                    type="text"
+                    value={eCurrent}
+                    disabled={Boolean(eLinkedId)}
+                    onChange={(e) => setECurrent(e.target.value)}
+                    className="viora-input w-full px-3 py-2 text-xs tabular-nums disabled:opacity-70"
+                    title={eLinkedId ? 'Sincronizado automaticamente com o investimento vinculado' : undefined}
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                    Prazo da meta
+                  </label>
+                  <VioraDatePicker value={eDeadline} onChange={setEDeadline} clearable={false} />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                    Prioridade
+                  </label>
+                  <VioraSelect
+                    value={ePriority}
+                    onChange={(v) => setEPriority(v as 'alta' | 'media' | 'baixa')}
+                    options={[
+                      { value: 'alta', label: 'Prioridade Alta', colorDot: '#f87171' },
+                      { value: 'media', label: 'Prioridade Média', colorDot: '#f59e0b' },
+                      { value: 'baixa', label: 'Prioridade Baixa', colorDot: '#a78bfa' },
+                    ]}
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                    Aporte mensal (R$)
+                  </label>
+                  <input
+                    type="text"
+                    value={eMonthly}
+                    onChange={(e) => setEMonthly(e.target.value)}
+                    className="viora-input w-full px-3 py-2 text-xs tabular-nums"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                    Rendimento anual (% a.a.)
+                  </label>
+                  <input
+                    type="text"
+                    value={eReturn}
+                    onChange={(e) => setEReturn(e.target.value)}
+                    className="viora-input w-full px-3 py-2 text-xs tabular-nums"
+                  />
+                </div>
+
+                <div className="sm:col-span-2 space-y-1">
+                  <label className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                    Investimento vinculado (atualiza automaticamente)
+                  </label>
+                  <VioraSelect
+                    value={eLinkedId}
+                    onChange={(invId) => {
+                      setELinkedId(invId);
+                      const found = investments.find((a) => a.id === invId);
+                      if (found) {
+                        const bal = Math.round(found.quantity * found.currentPrice * 100) / 100;
+                        setECurrent(String(bal.toFixed(2)).replace('.', ','));
+                      }
+                    }}
+                    options={[
+                      { value: '', label: 'Sem vínculo (manual)' },
+                      ...investments.map((inv) => ({
+                        value: inv.id,
+                        label: `${inv.ticker}${inv.broker ? ` · ${inv.broker}` : ''} (${formatBRL(
+                          inv.quantity * inv.currentPrice,
+                          privacyMode
+                        )})`,
+                        colorDot: '#8b5cf6',
+                      })),
+                    ]}
+                  />
+                </div>
+
+                <div className="sm:col-span-2 flex items-center gap-2 pt-1">
+                  <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>Cor:</span>
+                  {GOAL_COLORS.map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      onClick={() => setEColor(c)}
+                      className="w-5 h-5 rounded-full cursor-pointer transition-transform"
+                      style={{
+                        backgroundColor: c,
+                        transform: eColor === c ? 'scale(1.18)' : 'scale(1)',
+                        boxShadow: eColor === c ? '0 0 0 2px var(--bg-card), 0 0 0 3.5px var(--text-primary)' : 'none',
+                      }}
+                    />
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingGoal(null)}
+                  className="px-3.5 py-2 rounded-xl text-xs cursor-pointer hover:bg-[var(--bg-muted)]"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-xl text-xs font-semibold text-white cursor-pointer hover:opacity-95"
+                  style={{ backgroundColor: 'var(--accent-primary)' }}
+                >
+                  Salvar alterações
+                </button>
+              </div>
+            </form>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };
