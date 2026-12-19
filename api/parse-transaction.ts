@@ -65,16 +65,23 @@ export default async function handler(req: any, res: any) {
       ? cards.map((c: any) => `${c.id}: ${c.name} (${c.institution})`).join(', ')
       : '';
 
-    const prompt = `Você é o motor financeiro do app Viora (Brasil, moeda BRL).
-Extraia TODAS as movimentações financeiras independentes da frase abaixo.
-Data de hoje: ${todayISO || new Date().toISOString().slice(0, 10)}.
-Categorias disponíveis (use EXATAMENTE um destes categoryId): ${catList}.
-Cartões disponíveis (use EXATAMENTE um cardId se mencionado, senão omita): ${cardList}.
+    const prompt = `Você é o motor financeiro especialista do app Viora (Brasil, moeda BRL).
+Extraia TODAS as movimentações financeiras independentes da frase abaixo com precisão contábil.
+
+REGRAS OBRIGATÓRIAS:
+1. NUNCA duplique subtotais! Se o usuário disser por exemplo "gastei 100 no mercado, 20 foi pão e o resto não lembro", gere DOIS itens que somam 100: "Pão" (20) e "Supermercado (restante)" (80). Jamais gere 100 + 20 = 120.
+2. Separe frases separadas por vírgula, ponto final ou "e" (ex: "...não lembro. 30 reais de uber" -> inclui "Uber" de 30).
+3. Escolha SEMPRE o categoryId exato da lista abaixo (ex: mercado/pão/restaurante = cat_alimentacao, uber/gasolina = cat_transporte, aluguel/luz/internet = cat_moradia).
+4. Data padrão: ${todayISO || new Date().toISOString().slice(0, 10)}. Interprete "ontem", "anteontem", "dia X" corretamente.
+5. Se nenhum cartão/forma de pagamento for citado, use "pix".
+
+Categorias disponíveis: ${catList}.
+Cartões disponíveis (use o cardId exato apenas se o cartão/banco for mencionado, senão deixe string vazia ""): ${cardList}.
 
 Frase do usuário: "${text.trim()}"`;
 
     const response = await ai.models.generateContent({
-      model: 'gemini-2.5-flash',
+      model: 'gemini-3.5-flash-lite',
       contents: prompt,
       config: {
         responseMimeType: 'application/json',

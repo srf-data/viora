@@ -240,22 +240,30 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
           );
           if (!resp.ok) throw new Error('Falha na consulta');
           const data = await resp.json();
+          const addr = data?.address ?? {};
           const commercial =
-            data?.name ||
-            data?.address?.shop ||
-            data?.address?.amenity ||
-            data?.address?.restaurant ||
-            data?.address?.supermarket ||
-            data?.address?.mall;
+            addr.shop ||
+            addr.supermarket ||
+            addr.restaurant ||
+            addr.cafe ||
+            addr.bakery ||
+            addr.pharmacy ||
+            addr.mall ||
+            addr.fuel ||
+            addr.amenity;
 
-          // Never assume residential address is a store
-          if (commercial && !data?.address?.house_number) {
+          const looksLikeStreet =
+            typeof commercial === 'string' &&
+            /^(rua|av\.?|avenida|travessa|alameda|estrada|rodovia|praça|praca|largo)\b/i.test(commercial.trim());
+
+          // Never assume residential street/address is a commercial establishment
+          if (commercial && !looksLikeStreet) {
             setNearbyMerchant(String(commercial));
             setMMerchant(String(commercial));
             setLocStatus(null);
           } else {
             setNearbyMerchant(null);
-            setLocStatus('Nenhum estabelecimento comercial identificado com precisão aqui.');
+            setLocStatus('Nenhum estabelecimento comercial identificado neste local.');
           }
         } catch {
           setNearbyMerchant(null);
@@ -552,7 +560,7 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
                                 categoryId: val === 'income' ? 'cat_rec_ativa' : 'cat_diversos',
                               })
                             }
-                            className="w-24"
+                            className="w-28"
                             options={[
                               { value: 'expense', label: 'Despesa', colorDot: '#fb7185' },
                               { value: 'income', label: 'Receita', colorDot: '#34d399' },
