@@ -49,43 +49,55 @@ const NAV_ITEMS: Array<{
   { id: 'investments', label: 'Investimentos' },
 ];
 
-const VioraAiSparkIcon: React.FC<{ size?: number; className?: string }> = ({
+const VioraAiSparkIcon: React.FC<{ size?: number; className?: string; variant?: 'dark' | 'light' }> = ({
   size = 18,
   className = '',
-}) => (
-  <svg
-    width={size}
-    height={size}
-    viewBox="0 0 28 28"
-    fill="none"
-    xmlns="http://www.w3.org/2000/svg"
-    className={`shrink-0 ${className}`}
-  >
-    <defs>
-      <linearGradient id="vioraAiStar" x1="4" y1="4" x2="24" y2="24" gradientUnits="userSpaceOnUse">
-        <stop offset="0%" stopColor="#F5D0FE" />
-        <stop offset="50%" stopColor="#C4B5FD" />
-        <stop offset="100%" stopColor="#9333EA" />
-      </linearGradient>
-    </defs>
-    {/* Main 4-point hollow star */}
-    <path
-      d="M12.5 5.5C12.9 10.2 14.3 11.6 19 12C14.3 12.4 12.9 13.8 12.5 18.5C12.1 13.8 10.7 12.4 6 12C10.7 11.6 12.1 10.2 12.5 5.5Z"
-      stroke="url(#vioraAiStar)"
-      strokeWidth="1.7"
-      strokeLinejoin="round"
-    />
-    {/* Secondary small sparkles */}
-    <path
-      d="M21 5.2L21.7 7.1L23.6 7.8L21.7 8.5L21 10.4L20.3 8.5L18.4 7.8L20.3 7.1L21 5.2Z"
-      fill="#D8B4FE"
-    />
-    <path
-      d="M18.2 16.5L18.7 17.8L20 18.3L18.7 18.8L18.2 20.1L17.7 18.8L16.4 18.3L17.7 17.8L18.2 16.5Z"
-      fill="#C4B5FD"
-    />
-  </svg>
-);
+  variant = 'dark',
+}) => {
+  const gradId = variant === 'light' ? 'vioraAiStarLight' : 'vioraAiStarDark';
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 28 28"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      className={`shrink-0 ${className}`}
+    >
+      <defs>
+        {variant === 'light' ? (
+          <linearGradient id={gradId} x1="4" y1="4" x2="24" y2="24" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#6D28D9" />
+            <stop offset="55%" stopColor="#7C3AED" />
+            <stop offset="100%" stopColor="#A855F7" />
+          </linearGradient>
+        ) : (
+          <linearGradient id={gradId} x1="4" y1="4" x2="24" y2="24" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#F5D0FE" />
+            <stop offset="50%" stopColor="#C4B5FD" />
+            <stop offset="100%" stopColor="#9333EA" />
+          </linearGradient>
+        )}
+      </defs>
+      {/* Main 4-point hollow star */}
+      <path
+        d="M12.5 5.5C12.9 10.2 14.3 11.6 19 12C14.3 12.4 12.9 13.8 12.5 18.5C12.1 13.8 10.7 12.4 6 12C10.7 11.6 12.1 10.2 12.5 5.5Z"
+        stroke={`url(#${gradId})`}
+        strokeWidth="1.8"
+        strokeLinejoin="round"
+      />
+      {/* Secondary small sparkles */}
+      <path
+        d="M21 5.2L21.7 7.1L23.6 7.8L21.7 8.5L21 10.4L20.3 8.5L18.4 7.8L20.3 7.1L21 5.2Z"
+        fill={variant === 'light' ? '#7C3AED' : '#D8B4FE'}
+      />
+      <path
+        d="M18.2 16.5L18.7 17.8L20 18.3L18.7 18.8L18.2 20.1L17.7 18.8L16.4 18.3L17.7 17.8L18.2 16.5Z"
+        fill={variant === 'light' ? '#9333EA' : '#C4B5FD'}
+      />
+    </svg>
+  );
+};
 
 const VioraShell: React.FC = () => {
   const { user, authLoading, logout } = useAuth();
@@ -348,17 +360,30 @@ const VioraShell: React.FC = () => {
               </kbd>
             </button>
 
-            {/* Smart AI Launch Button (header: custom Viora AI style, static without moving shadow) */}
+            {/* Smart AI Launch Button (header: larger icon, soft lilac in Light mode, deep violet in Dark mode) */}
             <button
               onClick={() => openQuickEntry('smart')}
-              className="group px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl text-xs font-semibold text-white flex items-center gap-1.5 cursor-pointer transition-all hover:brightness-110 border"
-              style={{
-                background: 'linear-gradient(135deg, #2d1659 0%, #5b21b6 65%, #7c3aed 100%)',
-                borderColor: 'rgba(196, 181, 253, 0.35)',
-              }}
+              className="group px-2.5 py-1.5 sm:px-3.5 sm:py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-all hover:brightness-105 border"
+              style={
+                theme === 'light'
+                  ? {
+                      background: 'linear-gradient(135deg, #ede9fe 0%, #ddd6fe 100%)',
+                      borderColor: '#c4b5fd',
+                      color: '#5b21b6',
+                    }
+                  : {
+                      background: 'linear-gradient(135deg, #2d1659 0%, #5b21b6 65%, #7c3aed 100%)',
+                      borderColor: 'rgba(196, 181, 253, 0.35)',
+                      color: '#ffffff',
+                    }
+              }
               title="Registro Inteligente com IA"
             >
-              <VioraAiSparkIcon size={16} className="transition-transform duration-300 group-hover:scale-110" />
+              <VioraAiSparkIcon
+                size={22}
+                variant={theme === 'light' ? 'light' : 'dark'}
+                className="transition-transform duration-300 group-hover:scale-110"
+              />
               <span className="hidden sm:inline">Registro IA</span>
             </button>
 
@@ -516,15 +541,22 @@ const VioraShell: React.FC = () => {
               <span className="viora-ai-orb-ring absolute -inset-1 rounded-full blur-[7px] opacity-75 pointer-events-none" />
               {/* Crisp animated gradient ring */}
               <span className="viora-ai-orb-ring absolute inset-0 rounded-full p-[2.5px] pointer-events-none" />
-              {/* Deep violet glass core */}
+              {/* Core: pure white in Light mode, deep violet glass in Dark mode */}
               <span
                 className="relative z-10 w-[51px] h-[51px] rounded-full flex items-center justify-center"
-                style={{
-                  background: 'radial-gradient(circle at 30% 30%, #2e1860 0%, #160d2e 75%)',
-                  boxShadow: 'inset 0 1px 6px rgba(216, 180, 254, 0.25)',
-                }}
+                style={
+                  theme === 'light'
+                    ? {
+                        background: 'radial-gradient(circle at 30% 30%, #ffffff 0%, #f5f2ff 90%)',
+                        boxShadow: 'inset 0 1px 4px rgba(124, 58, 237, 0.12)',
+                      }
+                    : {
+                        background: 'radial-gradient(circle at 30% 30%, #2e1860 0%, #160d2e 75%)',
+                        boxShadow: 'inset 0 1px 6px rgba(216, 180, 254, 0.25)',
+                      }
+                }
               >
-                <VioraAiSparkIcon size={24} />
+                <VioraAiSparkIcon size={26} variant={theme === 'light' ? 'light' : 'dark'} />
               </span>
             </button>
           </div>
