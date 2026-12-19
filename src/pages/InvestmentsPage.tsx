@@ -110,7 +110,14 @@ export const InvestmentsPage: React.FC = () => {
     privacyMode,
   } = useFinance();
 
-  const [activeTab, setActiveTab] = useState<InvestmentTab>('consolidado');
+  const [activeTab, setActiveTabState] = useState<InvestmentTab>(() => {
+    const saved = localStorage.getItem('viora_investments_tab_v1');
+    return saved && TABS.some((t) => t.id === saved) ? (saved as InvestmentTab) : 'consolidado';
+  });
+  const setActiveTab = (tab: InvestmentTab) => {
+    setActiveTabState(tab);
+    localStorage.setItem('viora_investments_tab_v1', tab);
+  };
   const [showAddForm, setShowAddForm] = useState(false);
 
   // Add asset form

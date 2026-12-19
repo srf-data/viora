@@ -245,7 +245,24 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return localStorage.getItem(PRIVACY_KEY) === 'true';
   });
 
-  const [activeNav, setActiveNav] = useState<NavSection>('dashboard');
+  const [activeNav, setActiveNavState] = useState<NavSection>(() => {
+    const saved = localStorage.getItem('viora_active_nav_v1');
+    const valid: NavSection[] = [
+      'dashboard',
+      'transactions',
+      'cards',
+      'planning',
+      'goals',
+      'investments',
+      'calendar',
+    ];
+    return saved && valid.includes(saved as NavSection) ? (saved as NavSection) : 'dashboard';
+  });
+
+  const setActiveNav = (nav: NavSection) => {
+    setActiveNavState(nav);
+    localStorage.setItem('viora_active_nav_v1', nav);
+  };
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
   const [data, setData] = useState<PersistedUserData>(createEmptyUserData);
   const [cloudHydrated, setCloudHydrated] = useState(false);
