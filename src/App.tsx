@@ -123,6 +123,7 @@ const VioraShell: React.FC = () => {
   const [quickEntryMode, setQuickEntryMode] = useState<'smart' | 'manual' | 'import'>('smart');
   const [cmdOpen, setCmdOpen] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const profileMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -145,6 +146,7 @@ const VioraShell: React.FC = () => {
       } else if (e.key === 'Escape') {
         setCmdOpen(false);
         setProfileMenuOpen(false);
+        setConfirmClearOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -463,8 +465,8 @@ const VioraShell: React.FC = () => {
                   </button>
                   <button
                     onClick={() => {
-                      clearAllData();
                       setProfileMenuOpen(false);
+                      setConfirmClearOpen(true);
                     }}
                     className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
@@ -596,6 +598,57 @@ const VioraShell: React.FC = () => {
         onClose={() => setCmdOpen(false)}
         onOpenQuickEntry={() => openQuickEntry('smart')}
       />
+
+      {/* Confirm Clear All Data Modal */}
+      {confirmClearOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
+          onClick={() => setConfirmClearOpen(false)}
+        >
+          <div
+            className="w-full max-w-sm viora-card p-6 space-y-4 animate-fade-up"
+            style={{ boxShadow: 'var(--shadow-modal)' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div
+                className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
+                style={{ backgroundColor: 'var(--expense-soft)', color: 'var(--expense)' }}
+              >
+                <Trash2 size={18} />
+              </div>
+              <div>
+                <h3 className="font-display text-base font-bold">Zerar todos os dados?</h3>
+                <p className="text-xs mt-1 leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+                  Essa ação vai apagar todas as suas movimentações, cartões, metas e investimentos cadastrados. Essa operação não pode ser desfeita.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setConfirmClearOpen(false)}
+                className="px-3.5 py-2 rounded-xl text-xs font-medium cursor-pointer hover:bg-[var(--bg-muted)]"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  clearAllData();
+                  setConfirmClearOpen(false);
+                }}
+                className="px-4 py-2 rounded-xl text-xs font-semibold text-white cursor-pointer hover:opacity-95"
+                style={{ backgroundColor: 'var(--expense)' }}
+              >
+                Sim, zerar dados
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Toast with Undo */}
       {toast && (

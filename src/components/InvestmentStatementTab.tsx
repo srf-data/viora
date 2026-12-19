@@ -52,7 +52,8 @@ export const InvestmentStatementTab: React.FC<InvestmentStatementTabProps> = ({
   const [editSector, setEditSector] = useState('');
   const [editAppliedDate, setEditAppliedDate] = useState('');
   const [editCdi, setEditCdi] = useState('');
-  const [editTotalIn, setEditTotalIn] = useState('');
+  const [editInitialBalance, setEditInitialBalance] = useState('');
+  const [editAdditionalIn, setEditAdditionalIn] = useState('');
   const [editTotalOut, setEditTotalOut] = useState('');
   const [editTotalYield, setEditTotalYield] = useState('');
 
@@ -75,13 +76,15 @@ export const InvestmentStatementTab: React.FC<InvestmentStatementTabProps> = ({
   const grandTotals = useMemo(() => {
     return assetSummaries.reduce(
       (acc, item) => ({
+        initialBalance: acc.initialBalance + item.summary.initialBalance,
+        additionalIn: acc.additionalIn + item.summary.additionalIn,
         totalIn: acc.totalIn + item.summary.totalIn,
         totalOut: acc.totalOut + item.summary.totalOut,
         totalYield: acc.totalYield + item.summary.totalYield,
         netInvested: acc.netInvested + item.summary.netInvested,
         currentBalance: acc.currentBalance + item.summary.currentBalance,
       }),
-      { totalIn: 0, totalOut: 0, totalYield: 0, netInvested: 0, currentBalance: 0 }
+      { initialBalance: 0, additionalIn: 0, totalIn: 0, totalOut: 0, totalYield: 0, netInvested: 0, currentBalance: 0 }
     );
   }, [assetSummaries]);
 
@@ -177,7 +180,8 @@ export const InvestmentStatementTab: React.FC<InvestmentStatementTabProps> = ({
     setEditSector(item.asset.sector ?? '');
     setEditAppliedDate(earliestDate);
     setEditCdi(item.asset.cdiPercent ? String(item.asset.cdiPercent) : '');
-    setEditTotalIn(String(item.summary.totalIn.toFixed(2)).replace('.', ','));
+    setEditInitialBalance(String(item.summary.initialBalance.toFixed(2)).replace('.', ','));
+    setEditAdditionalIn(String(item.summary.additionalIn.toFixed(2)).replace('.', ','));
     setEditTotalOut(String(item.summary.totalOut.toFixed(2)).replace('.', ','));
     setEditTotalYield(String(item.summary.totalYield.toFixed(2)).replace('.', ','));
   };
@@ -189,7 +193,8 @@ export const InvestmentStatementTab: React.FC<InvestmentStatementTabProps> = ({
       sector: editSector,
       appliedDate: editAppliedDate || undefined,
       cdiPercent: editCdi.trim() ? parseMoney(editCdi) : 0,
-      totalIn: parseMoney(editTotalIn),
+      initialBalance: parseMoney(editInitialBalance),
+      additionalIn: parseMoney(editAdditionalIn),
       totalOut: parseMoney(editTotalOut),
       totalYield: parseMoney(editTotalYield),
     });
@@ -247,6 +252,7 @@ export const InvestmentStatementTab: React.FC<InvestmentStatementTabProps> = ({
                 <th className="pb-2.5 px-2 font-medium">Banco / Produto</th>
                 <th className="pb-2.5 px-2 font-medium">Data Início</th>
                 <th className="pb-2.5 px-2 text-right font-medium">% CDI</th>
+                <th className="pb-2.5 px-2.5 text-right font-medium">Saldo Inicial</th>
                 <th className="pb-2.5 px-2.5 text-right font-medium">Entradas</th>
                 <th className="pb-2.5 px-2.5 text-right font-medium">Saídas</th>
                 <th className="pb-2.5 px-2.5 text-right font-medium">Rendimentos</th>
@@ -344,13 +350,27 @@ export const InvestmentStatementTab: React.FC<InvestmentStatementTabProps> = ({
                       {isEditing ? (
                         <input
                           type="text"
-                          value={editTotalIn}
-                          onChange={(e) => setEditTotalIn(e.target.value)}
+                          value={editInitialBalance}
+                          onChange={(e) => setEditInitialBalance(e.target.value)}
                           className="viora-input w-24 px-2 py-1 text-xs text-right tabular-nums"
-                          title="Total de entradas / aporte inicial"
+                          title="Saldo inicial da aplicação"
                         />
                       ) : (
-                        formatBRL(summary.totalIn, privacyMode)
+                        formatBRL(summary.initialBalance, privacyMode)
+                      )}
+                    </td>
+
+                    <td className="py-2.5 px-2.5 text-right tabular-nums">
+                      {isEditing ? (
+                        <input
+                          type="text"
+                          value={editAdditionalIn}
+                          onChange={(e) => setEditAdditionalIn(e.target.value)}
+                          className="viora-input w-24 px-2 py-1 text-xs text-right tabular-nums"
+                          title="Entradas / aportes adicionais"
+                        />
+                      ) : (
+                        formatBRL(summary.additionalIn, privacyMode)
                       )}
                     </td>
 
@@ -389,7 +409,10 @@ export const InvestmentStatementTab: React.FC<InvestmentStatementTabProps> = ({
                         ? formatBRL(
                             Math.max(
                               0,
-                              parseMoney(editTotalIn) - parseMoney(editTotalOut) + parseMoney(editTotalYield)
+                              parseMoney(editInitialBalance) +
+                                parseMoney(editAdditionalIn) -
+                                parseMoney(editTotalOut) +
+                                parseMoney(editTotalYield)
                             ),
                             privacyMode
                           )
@@ -469,7 +492,10 @@ export const InvestmentStatementTab: React.FC<InvestmentStatementTabProps> = ({
                   Total Geral ({assetSummaries.length} ativo{assetSummaries.length === 1 ? '' : 's'})
                 </td>
                 <td className="pt-3 px-2.5 text-right tabular-nums">
-                  {formatBRL(grandTotals.totalIn, privacyMode)}
+                  {formatBRL(grandTotals.initialBalance, privacyMode)}
+                </td>
+                <td className="pt-3 px-2.5 text-right tabular-nums">
+                  {formatBRL(grandTotals.additionalIn, privacyMode)}
                 </td>
                 <td className="pt-3 px-2.5 text-right tabular-nums" style={{ color: 'var(--expense)' }}>
                   {grandTotals.totalOut > 0 ? `−${formatBRL(grandTotals.totalOut, privacyMode)}` : formatBRL(0, privacyMode)}

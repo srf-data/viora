@@ -29,6 +29,7 @@ import { addMonthsISO, generateId } from '../utils/formatters';
 import { computeCdiAccruedSince } from '../utils/bcbRates';
 import {
   ensureBaselineMovements,
+  findInitialMovementId,
   recalculateAssetFromMovements,
 } from '../utils/investmentExcel';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
@@ -126,6 +127,8 @@ interface FinanceContextValue {
       broker?: string;
       cdiPercent?: number;
       appliedDate?: string;
+      initialBalance?: number;
+      additionalIn?: number;
       totalIn?: number;
       totalOut?: number;
       totalYield?: number;
@@ -796,6 +799,8 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       broker?: string;
       cdiPercent?: number;
       appliedDate?: string;
+      initialBalance?: number;
+      additionalIn?: number;
       totalIn?: number;
       totalOut?: number;
       totalYield?: number;
@@ -858,8 +863,68 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
           }
         }
 
-        // If user edited totalIn directly, reconcile aporte movements so sum(aporte) === patch.totalIn
-        if (patch.totalIn !== undefined) {
+        // If user edited initialBalance and/or additionalIn separately
+        if (patch.initialBalance !== undefined || patch.additionalIn !== undefined) {
+          const initId = findInitialMovementId(nextMovs);
+          const existingInit = initId ? nextMovs.find((m) => m.id === initId) : undefined;
+          const initDate = patch.appliedDate || existingInit?.date || inv.appliedDate || todayISO;
+
+          if (patch.initialBalance !== undefined) {
+            const targetInit = Math.max(0, Math.round(patch.initialBalance * 100) / 100);
+            if (existingInit) {
+              if (targetInit > 0) {
+                nextMovs = nextMovs.map((m) =>
+                  m.id === existingInit.id
+                    ? { ...m, amount: targetInit, date: initDate, note: m.note || 'Saldo inicial' }
+                    : m
+                );
+              } else {
+                nextMovs = nextMovs.filter((m) => m.id !== existingInit.id);
+              }
+            } else if (targetInit > 0) {
+              nextMovs.unshift({
+                id: generateId('imov'),
+                type: 'aporte',
+                amount: targetInit,
+                date: initDate,
+                note: 'Saldo inicial',
+              });
+            }
+          }
+
+          if (patch.additionalIn !== undefined) {
+            const currentInitId = findInitialMovementId(nextMovs);
+            const otherAportes = nextMovs.filter(
+              (m) => m.type === 'aporte' && m.id !== currentInitId
+            );
+            const currentOtherSum = otherAportes.reduce((s, m) => s + m.amount, 0);
+            const targetOther = Math.max(0, Math.round(patch.additionalIn * 100) / 100);
+            const diff = Math.round((targetOther - currentOtherSum) * 100) / 100;
+            if (Math.abs(diff) >= 0.01) {
+              if (diff > 0) {
+                nextMovs.push({
+                  id: generateId('imov'),
+                  type: 'aporte',
+                  amount: diff,
+                  date: todayISO,
+                  note: 'Entrada adicional ajustada',
+                });
+              } else {
+                nextMovs = nextMovs.filter((m) => m.type !== 'aporte' || m.id === currentInitId);
+                if (targetOther > 0) {
+                  nextMovs.push({
+                    id: generateId('imov'),
+                    type: 'aporte',
+                    amount: targetOther,
+                    date: todayISO,
+                    note: 'Entradas adicionais ajustadas',
+                  });
+                }
+              }
+            }
+          }
+        } else if (patch.totalIn !== undefined) {
+          // If user edited totalIn directly, reconcile aporte movements so sum(aporte) === patch.totalIn
           const currentInSum = nextMovs
             .filter((m) => m.type === 'aporte')
             .reduce((s, m) => s + m.amount, 0);

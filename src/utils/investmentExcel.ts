@@ -8,6 +8,8 @@ import {
 import { generateId } from './formatters';
 
 export interface InvestmentSummary {
+  initialBalance: number;
+  additionalIn: number;
   totalIn: number;
   totalOut: number;
   totalYield: number;
@@ -180,14 +182,32 @@ export function ensureBaselineMovements(asset: InvestmentAsset): InvestmentMovem
   return list;
 }
 
+export function findInitialMovementId(movements: InvestmentMovement[]): string | null {
+  const explicit = movements.find(
+    (m) => m.type === 'aporte' && /saldo inicial|aporte inicial/i.test(m.note ?? '')
+  );
+  if (explicit) return explicit.id;
+  const aportes = movements
+    .filter((m) => m.type === 'aporte')
+    .sort((a, b) => a.date.localeCompare(b.date));
+  return aportes[0]?.id ?? null;
+}
+
 export function getInvestmentSummary(asset: InvestmentAsset): InvestmentSummary {
   if (asset.movements && asset.movements.length > 0) {
     const calc = recalculateAssetFromMovements(asset.quantity, asset.movements);
+    const initId = findInitialMovementId(asset.movements);
+    const initialBalance = initId
+      ? Math.round((asset.movements.find((m) => m.id === initId)?.amount ?? 0) * 100) / 100
+      : 0;
+    const additionalIn = Math.max(0, Math.round((calc.totalIn - initialBalance) * 100) / 100);
     const netInvested = Math.round(asset.quantity * asset.averagePrice * 100) / 100;
     const currentBalance = Math.round(asset.quantity * asset.currentPrice * 100) / 100;
     const gain = Math.round((currentBalance - netInvested) * 100) / 100;
     const gainPct = netInvested > 0 ? (gain / netInvested) * 100 : 0;
     return {
+      initialBalance,
+      additionalIn,
       totalIn: calc.totalIn,
       totalOut: calc.totalOut,
       totalYield: calc.totalYield,
@@ -203,6 +223,8 @@ export function getInvestmentSummary(asset: InvestmentAsset): InvestmentSummary 
   const gain = Math.round((currentBalance - netInvested) * 100) / 100;
   const gainPct = netInvested > 0 ? (gain / netInvested) * 100 : 0;
   return {
+    initialBalance: netInvested,
+    additionalIn: 0,
     totalIn: netInvested,
     totalOut: 0,
     totalYield: Math.max(0, asset.previousYield ?? gain),
@@ -228,6 +250,8 @@ export function exportInvestmentsToExcel(investments: InvestmentAsset[]): void {
       'Banco / Corretora': a.broker ?? '',
       '% CDI': a.cdiPercent ?? '',
       Quantidade: a.quantity,
+      'Saldo Inicial (R$)': s.initialBalance,
+      'Entradas Adicionais (R$)': s.additionalIn,
       'Total Entradas (R$)': s.totalIn,
       'Total Saídas (R$)': s.totalOut,
       'Total Rendimentos (R$)': s.totalYield,
