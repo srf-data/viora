@@ -1156,7 +1156,7 @@ export const InvestmentsPage: React.FC = () => {
       )}
 
       {/* TAB: EXTRATO DE INVESTIMENTOS (TOTAL EDITÁVEL + MENSAL) */}
-      {activeTab === 'extrato' && <InvestmentStatementTab />}
+      {activeTab === 'extrato' && <InvestmentStatementTab cdiAnnual={cdiAnnual} />}
 
       {/* TABS: TRADING & COSTS */}
       {activeTab === 'trade_acoes' && <StockTradesTab />}

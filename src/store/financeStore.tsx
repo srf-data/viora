@@ -127,11 +127,12 @@ interface FinanceContextValue {
       cdiPercent?: number;
       appliedDate?: string;
       totalIn?: number;
+      totalOut?: number;
       totalYield?: number;
       currentTotal?: number;
     }
   ) => void;
-  applyCdiYieldUntilToday: (targetId: string | 'all', cdiAnnual: number) => number;
+  applyCdiYieldUntilToday: (targetId: string | 'all', cdiAnnual: number, fromStart?: boolean) => number;
   importInvestmentsBatch: (assets: Omit<InvestmentAsset, 'id'>[]) => number;
   redeemInvestment: (id: string, redeemAmount: number, targetAccountId: string) => void;
   deleteInvestment: (id: string) => void;
@@ -783,6 +784,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       cdiPercent?: number;
       appliedDate?: string;
       totalIn?: number;
+      totalOut?: number;
       totalYield?: number;
       currentTotal?: number;
     }
@@ -794,6 +796,21 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         const baseMovs = ensureBaselineMovements(inv);
         let nextMovs = [...baseMovs];
         const todayISO = new Date().toISOString().slice(0, 10);
+
+        // If appliedDate changed, also update the earliest aporte movement's date
+        if (patch.appliedDate !== undefined && patch.appliedDate !== inv.appliedDate && patch.appliedDate) {
+          let earliestIdx = -1;
+          let earliestDate = '9999-99-99';
+          nextMovs.forEach((m, idx) => {
+            if (m.type === 'aporte' && m.date < earliestDate) {
+              earliestDate = m.date;
+              earliestIdx = idx;
+            }
+          });
+          if (earliestIdx >= 0) {
+            nextMovs[earliestIdx] = { ...nextMovs[earliestIdx], date: patch.appliedDate };
+          }
+        }
 
         // If user edited totalYield directly, reconcile movements so sum(rendimento) === patch.totalYield
         if (patch.totalYield !== undefined) {
@@ -812,7 +829,6 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
                 note: 'Ajuste manual de rendimento',
               });
             } else {
-              // Replace rendimento entries with single reconciled entry if user reduced the total
               nextMovs = nextMovs.filter((m) => m.type !== 'rendimento');
               if (targetYield > 0) {
                 nextMovs.push({
@@ -835,17 +851,20 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
           const targetIn = Math.max(0, Math.round(patch.totalIn * 100) / 100);
           const diff = Math.round((targetIn - currentInSum) * 100) / 100;
           if (Math.abs(diff) >= 0.01) {
+            const firstAporteDate =
+              patch.appliedDate ||
+              nextMovs.find((m) => m.type === 'aporte')?.date ||
+              inv.appliedDate ||
+              todayISO;
             if (diff > 0) {
               nextMovs.push({
                 id: generateId('imov'),
                 type: 'aporte',
                 amount: diff,
-                date: todayISO,
+                date: firstAporteDate,
                 note: 'Ajuste manual de entrada',
               });
             } else {
-              const firstAporteDate =
-                nextMovs.find((m) => m.type === 'aporte')?.date || inv.appliedDate || todayISO;
               nextMovs = nextMovs.filter((m) => m.type !== 'aporte');
               if (targetIn > 0) {
                 nextMovs.push({
@@ -860,14 +879,50 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
           }
         }
 
+        // If user edited totalOut directly, reconcile resgate movements so sum(resgate) === patch.totalOut
+        if (patch.totalOut !== undefined) {
+          const currentOutSum = nextMovs
+            .filter((m) => m.type === 'resgate')
+            .reduce((s, m) => s + m.amount, 0);
+          const targetOut = Math.max(0, Math.round(patch.totalOut * 100) / 100);
+          const diff = Math.round((targetOut - currentOutSum) * 100) / 100;
+          if (Math.abs(diff) >= 0.01) {
+            if (diff > 0) {
+              nextMovs.push({
+                id: generateId('imov'),
+                type: 'resgate',
+                amount: diff,
+                date: todayISO,
+                note: 'Ajuste manual de saída',
+              });
+            } else {
+              nextMovs = nextMovs.filter((m) => m.type !== 'resgate');
+              if (targetOut > 0) {
+                nextMovs.push({
+                  id: generateId('imov'),
+                  type: 'resgate',
+                  amount: targetOut,
+                  date: todayISO,
+                  note: 'Saídas ajustadas manualmente',
+                });
+              }
+            }
+          }
+        }
+
         const calc = recalculateAssetFromMovements(inv.quantity, nextMovs);
         const qty = inv.quantity > 0 ? inv.quantity : 1;
         const finalCurrentPrice =
           patch.currentTotal !== undefined &&
           patch.totalYield === undefined &&
-          patch.totalIn === undefined
+          patch.totalIn === undefined &&
+          patch.totalOut === undefined
             ? Math.round((Math.max(0, patch.currentTotal) / qty) * 100) / 100
             : calc.currentPrice;
+
+        const shouldResetCalcDate =
+          (patch.appliedDate !== undefined && patch.appliedDate !== inv.appliedDate) ||
+          (patch.cdiPercent !== undefined && patch.cdiPercent !== inv.cdiPercent);
 
         return {
           ...inv,
@@ -876,6 +931,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
           broker: patch.broker !== undefined ? patch.broker.trim() || undefined : inv.broker,
           cdiPercent: patch.cdiPercent !== undefined ? (patch.cdiPercent > 0 ? patch.cdiPercent : undefined) : inv.cdiPercent,
           appliedDate: patch.appliedDate !== undefined ? patch.appliedDate || undefined : inv.appliedDate,
+          lastYieldCalcDate: shouldResetCalcDate ? undefined : inv.lastYieldCalcDate,
           movements: nextMovs,
           averagePrice: calc.averagePrice,
           currentPrice: finalCurrentPrice,
@@ -883,7 +939,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         };
       }),
     }));
-    showToast('Dados do investimento atualizados.');
+    showToast('Dados do investimento atualizados e saldo recalculado.');
   };
 
   const deleteInvestmentMovement = (id: string, movementId: string) => {
@@ -905,7 +961,11 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     showToast('Movimentação removida e saldo recalculado.');
   };
 
-  const applyCdiYieldUntilToday = (targetId: string | 'all', cdiAnnual: number): number => {
+  const applyCdiYieldUntilToday = (
+    targetId: string | 'all',
+    cdiAnnual: number,
+    fromStart = false
+  ): number => {
     const todayISO = new Date().toISOString().slice(0, 10);
     let updatedCount = 0;
     let totalAdded = 0;
@@ -921,13 +981,22 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
           baseMovs.length > 0
             ? [...baseMovs].sort((a, b) => a.date.localeCompare(b.date))[0].date
             : undefined;
-        const startDate = inv.lastYieldCalcDate || inv.appliedDate || earliestMovDate;
+        const startDate = fromStart
+          ? inv.appliedDate || earliestMovDate
+          : inv.lastYieldCalcDate || inv.appliedDate || earliestMovDate;
         if (!startDate || startDate >= todayISO) return inv;
 
-        const currentTotal = inv.quantity * inv.currentPrice;
-        if (currentTotal <= 0) return inv;
+        let workingMovs = baseMovs;
+        let basePrincipal = inv.quantity * inv.currentPrice;
+        if (fromStart) {
+          // Recalculate from scratch: strip previous yields and compute from net principal since startDate
+          workingMovs = baseMovs.filter((m) => m.type !== 'rendimento');
+          const baseCalc = recalculateAssetFromMovements(inv.quantity, workingMovs);
+          basePrincipal = inv.quantity * baseCalc.currentPrice;
+        }
+        if (basePrincipal <= 0) return inv;
 
-        const res = computeCdiAccruedSince(currentTotal, cdiAnnual, inv.cdiPercent, startDate);
+        const res = computeCdiAccruedSince(basePrincipal, cdiAnnual, inv.cdiPercent, startDate);
         if (res.accruedYield < 0.01) return inv;
 
         const yieldMov: InvestmentMovement = {
@@ -935,10 +1004,10 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
           type: 'rendimento',
           amount: res.accruedYield,
           date: todayISO,
-          note: `Rendimento CDI estimado (${inv.cdiPercent}% CDI · ${res.businessDays} dias úteis)`,
+          note: `Rendimento CDI ${fromStart ? 'recalculado' : 'estimado'} (${inv.cdiPercent}% CDI · ${res.businessDays} dias úteis)`,
         };
 
-        const nextMovs = [...baseMovs, yieldMov];
+        const nextMovs = [...workingMovs, yieldMov];
         const calc = recalculateAssetFromMovements(inv.quantity, nextMovs);
         updatedCount += 1;
         totalAdded += res.accruedYield;

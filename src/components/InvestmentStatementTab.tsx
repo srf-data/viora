@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Check, Pencil, Trash2, X } from 'lucide-react';
+import { Check, Pencil, RefreshCw, Trash2, X } from 'lucide-react';
 import { useFinance } from '../store/financeStore';
 import { InvestmentMovementType } from '../types/finance';
 import { formatBRL, formatDateBR } from '../utils/formatters';
@@ -25,13 +25,20 @@ function parseMoney(raw: string): number {
   return parseFloat(s.replace(',', '.')) || 0;
 }
 
-export const InvestmentStatementTab: React.FC = () => {
+interface InvestmentStatementTabProps {
+  cdiAnnual?: number;
+}
+
+export const InvestmentStatementTab: React.FC<InvestmentStatementTabProps> = ({
+  cdiAnnual = 11.15,
+}) => {
   const {
     investments,
     privacyMode,
     updateInvestmentDetails,
     updateInvestmentMovement,
     deleteInvestmentMovement,
+    applyCdiYieldUntilToday,
   } = useFinance();
 
   // Filters for monthly/detailed statement
@@ -43,8 +50,10 @@ export const InvestmentStatementTab: React.FC = () => {
   const [editTicker, setEditTicker] = useState('');
   const [editBroker, setEditBroker] = useState('');
   const [editSector, setEditSector] = useState('');
+  const [editAppliedDate, setEditAppliedDate] = useState('');
   const [editCdi, setEditCdi] = useState('');
   const [editTotalIn, setEditTotalIn] = useState('');
+  const [editTotalOut, setEditTotalOut] = useState('');
   const [editTotalYield, setEditTotalYield] = useState('');
 
   // Inline edit state for Detailed movement row
@@ -158,12 +167,18 @@ export const InvestmentStatementTab: React.FC = () => {
   const startEditAsset = (assetId: string) => {
     const item = assetSummaries.find((x) => x.asset.id === assetId);
     if (!item) return;
+    const earliestDate =
+      item.asset.appliedDate ||
+      [...ensureBaselineMovements(item.asset)].sort((a, b) => a.date.localeCompare(b.date))[0]?.date ||
+      '';
     setEditingAssetId(assetId);
     setEditTicker(item.asset.ticker);
     setEditBroker(item.asset.broker ?? '');
     setEditSector(item.asset.sector ?? '');
+    setEditAppliedDate(earliestDate);
     setEditCdi(item.asset.cdiPercent ? String(item.asset.cdiPercent) : '');
     setEditTotalIn(String(item.summary.totalIn.toFixed(2)).replace('.', ','));
+    setEditTotalOut(String(item.summary.totalOut.toFixed(2)).replace('.', ','));
     setEditTotalYield(String(item.summary.totalYield.toFixed(2)).replace('.', ','));
   };
 
@@ -172,8 +187,10 @@ export const InvestmentStatementTab: React.FC = () => {
       ticker: editTicker,
       broker: editBroker,
       sector: editSector,
+      appliedDate: editAppliedDate || undefined,
       cdiPercent: editCdi.trim() ? parseMoney(editCdi) : 0,
       totalIn: parseMoney(editTotalIn),
+      totalOut: parseMoney(editTotalOut),
       totalYield: parseMoney(editTotalYield),
     });
     setEditingAssetId(null);
@@ -210,7 +227,7 @@ export const InvestmentStatementTab: React.FC = () => {
           <div>
             <h3 className="text-sm font-semibold">Extrato Total por Investimento</h3>
             <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-              Clique em <strong>Editar</strong> em qualquer linha para corrigir rendimentos, entradas, nome, banco ou % CDI — o saldo final recalcula na hora.
+              Clique em <strong>Editar</strong> para corrigir entradas, saídas, rendimentos, data inicial, nome, banco ou % CDI — e use <strong>Recalcular</strong> para refazer o CDI desde a data inicial.
             </p>
           </div>
         </div>
@@ -220,7 +237,7 @@ export const InvestmentStatementTab: React.FC = () => {
             Nenhum investimento cadastrado ainda.
           </p>
         ) : (
-          <table className="w-full text-[11.5px] min-w-[780px]">
+          <table className="w-full text-[11.5px] min-w-[900px]">
             <thead>
               <tr
                 className="border-b text-left"
@@ -228,6 +245,7 @@ export const InvestmentStatementTab: React.FC = () => {
               >
                 <th className="pb-2.5 pr-3 font-medium">Ativo / Caixinha</th>
                 <th className="pb-2.5 px-2 font-medium">Banco / Produto</th>
+                <th className="pb-2.5 px-2 font-medium">Data Início</th>
                 <th className="pb-2.5 px-2 text-right font-medium">% CDI</th>
                 <th className="pb-2.5 px-2.5 text-right font-medium">Entradas</th>
                 <th className="pb-2.5 px-2.5 text-right font-medium">Saídas</th>
@@ -240,6 +258,10 @@ export const InvestmentStatementTab: React.FC = () => {
             <tbody>
               {assetSummaries.map(({ asset, summary }) => {
                 const isEditing = editingAssetId === asset.id;
+                const displayDate =
+                  asset.appliedDate ||
+                  [...ensureBaselineMovements(asset)].sort((a, b) => a.date.localeCompare(b.date))[0]?.date;
+
                 return (
                   <tr
                     key={asset.id}
@@ -274,7 +296,7 @@ export const InvestmentStatementTab: React.FC = () => {
                             type="text"
                             value={editSector}
                             onChange={(e) => setEditSector(e.target.value)}
-                            className="viora-input w-28 px-2 py-1 text-xs"
+                            className="viora-input w-24 px-2 py-1 text-xs"
                             placeholder="Produto"
                           />
                         </div>
@@ -282,6 +304,22 @@ export const InvestmentStatementTab: React.FC = () => {
                         <span>
                           {asset.broker || '—'}
                           {asset.sector ? ` • ${asset.sector}` : ''}
+                        </span>
+                      )}
+                    </td>
+
+                    <td className="py-2.5 px-2 whitespace-nowrap">
+                      {isEditing ? (
+                        <div className="w-32">
+                          <VioraDatePicker
+                            value={editAppliedDate}
+                            onChange={setEditAppliedDate}
+                            placeholder="dd/mm/aaaa"
+                          />
+                        </div>
+                      ) : (
+                        <span className="tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+                          {displayDate ? formatDateBR(displayDate) : '—'}
                         </span>
                       )}
                     </td>
@@ -309,6 +347,7 @@ export const InvestmentStatementTab: React.FC = () => {
                           value={editTotalIn}
                           onChange={(e) => setEditTotalIn(e.target.value)}
                           className="viora-input w-24 px-2 py-1 text-xs text-right tabular-nums"
+                          title="Total de entradas / aporte inicial"
                         />
                       ) : (
                         formatBRL(summary.totalIn, privacyMode)
@@ -316,7 +355,19 @@ export const InvestmentStatementTab: React.FC = () => {
                     </td>
 
                     <td className="py-2.5 px-2.5 text-right tabular-nums" style={{ color: summary.totalOut > 0 ? 'var(--expense)' : 'var(--text-muted)' }}>
-                      {summary.totalOut > 0 ? `−${formatBRL(summary.totalOut, privacyMode)}` : formatBRL(0, privacyMode)}
+                      {isEditing ? (
+                        <input
+                          type="text"
+                          value={editTotalOut}
+                          onChange={(e) => setEditTotalOut(e.target.value)}
+                          className="viora-input w-24 px-2 py-1 text-xs text-right tabular-nums"
+                          title="Total de saídas / resgates"
+                        />
+                      ) : summary.totalOut > 0 ? (
+                        `−${formatBRL(summary.totalOut, privacyMode)}`
+                      ) : (
+                        formatBRL(0, privacyMode)
+                      )}
                     </td>
 
                     <td className="py-2.5 px-2.5 text-right tabular-nums font-medium" style={{ color: 'var(--income)' }}>
@@ -338,7 +389,7 @@ export const InvestmentStatementTab: React.FC = () => {
                         ? formatBRL(
                             Math.max(
                               0,
-                              parseMoney(editTotalIn) - summary.totalOut + parseMoney(editTotalYield)
+                              parseMoney(editTotalIn) - parseMoney(editTotalOut) + parseMoney(editTotalYield)
                             ),
                             privacyMode
                           )
@@ -376,17 +427,33 @@ export const InvestmentStatementTab: React.FC = () => {
                           </button>
                         </div>
                       ) : (
-                        <button
-                          type="button"
-                          onClick={() => startEditAsset(asset.id)}
-                          className="px-2.5 py-1 rounded-lg text-[10.5px] font-medium inline-flex items-center gap-1 cursor-pointer hover:opacity-90"
-                          style={{
-                            backgroundColor: 'var(--bg-muted)',
-                            color: 'var(--text-secondary)',
-                          }}
-                        >
-                          <Pencil size={11} /> Editar
-                        </button>
+                        <div className="inline-flex items-center gap-1">
+                          {asset.assetClass === 'renda_fixa' && asset.cdiPercent && (
+                            <button
+                              type="button"
+                              onClick={() => applyCdiYieldUntilToday(asset.id, cdiAnnual, true)}
+                              className="px-2 py-1 rounded-lg text-[10.5px] font-medium inline-flex items-center gap-1 cursor-pointer hover:opacity-90"
+                              style={{
+                                backgroundColor: 'var(--income-soft)',
+                                color: 'var(--income)',
+                              }}
+                              title="Recalcular rendimento CDI desde a data inicial com base nas entradas e saídas atuais"
+                            >
+                              <RefreshCw size={11} /> Recalcular
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => startEditAsset(asset.id)}
+                            className="px-2.5 py-1 rounded-lg text-[10.5px] font-medium inline-flex items-center gap-1 cursor-pointer hover:opacity-90"
+                            style={{
+                              backgroundColor: 'var(--bg-muted)',
+                              color: 'var(--text-secondary)',
+                            }}
+                          >
+                            <Pencil size={11} /> Editar
+                          </button>
+                        </div>
                       )}
                     </td>
                   </tr>
@@ -398,7 +465,7 @@ export const InvestmentStatementTab: React.FC = () => {
                 className="border-t-2 font-semibold"
                 style={{ borderColor: 'var(--border-strong)' }}
               >
-                <td className="pt-3 pr-3" colSpan={3}>
+                <td className="pt-3 pr-3" colSpan={4}>
                   Total Geral ({assetSummaries.length} ativo{assetSummaries.length === 1 ? '' : 's'})
                 </td>
                 <td className="pt-3 px-2.5 text-right tabular-nums">
