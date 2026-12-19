@@ -7,6 +7,7 @@ import {
   GoalEntry,
   InvestmentAsset,
   NavSection,
+  OperationalCostState,
   OptionTrade,
   StockTrade,
   ThemeMode,
@@ -36,7 +37,17 @@ interface PersistedUserData {
   investments?: InvestmentAsset[];
   stockTrades?: StockTrade[];
   optionTrades?: OptionTrade[];
+  operationalCosts?: OperationalCostState;
 }
+
+const DEFAULT_OPERATIONAL_COSTS: OperationalCostState = {
+  liquidationFee: 2.75,
+  registrationFee: 0,
+  emoluments: 0.55,
+  iss: 0.95,
+  brokeragePerOp: 4.5,
+  operations: [],
+};
 
 export interface ToastMessage {
   id: string;
@@ -98,6 +109,10 @@ interface FinanceContextValue {
   optionTrades: OptionTrade[];
   addOptionTrade: (trade: Omit<OptionTrade, 'id'>) => void;
   deleteOptionTrade: (id: string) => void;
+
+  operationalCosts: OperationalCostState;
+  setOperationalCosts: (next: OperationalCostState) => void;
+  syncStatus: 'local' | 'syncing' | 'synced' | 'error';
 
   totalInvestmentsValue: number;
   totalNetWorth: number;
@@ -176,6 +191,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
   const [data, setData] = useState<PersistedUserData>(createEmptyUserData);
   const [cloudHydrated, setCloudHydrated] = useState(false);
+  const [syncStatus, setSyncStatus] = useState<'local' | 'syncing' | 'synced' | 'error'>('local');
   const [undoStack, setUndoStack] = useState<Transaction[][]>([]);
   const [toast, setToast] = useState<ToastMessage | null>(null);
 
@@ -218,6 +234,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
             investments: parsed.investments ?? (user.isDemo ? DEMO_INVESTMENTS : []),
             stockTrades: parsed.stockTrades ?? (user.isDemo ? DEMO_STOCK_TRADES : []),
             optionTrades: parsed.optionTrades ?? (user.isDemo ? DEMO_OPTION_TRADES : []),
+            operationalCosts: parsed.operationalCosts ?? DEFAULT_OPERATIONAL_COSTS,
           });
         } else {
           const initial = user.isDemo ? createDemoUserData() : createEmptyUserData();
@@ -252,14 +269,17 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
               investments: parsed.investments ?? [],
               stockTrades: parsed.stockTrades ?? [],
               optionTrades: parsed.optionTrades ?? [],
+              operationalCosts: parsed.operationalCosts ?? DEFAULT_OPERATIONAL_COSTS,
             });
           }
+          setSyncStatus('synced');
           setCloudHydrated(true);
         });
       return () => {
         cancelled = true;
       };
     } else {
+      setSyncStatus('local');
       setCloudHydrated(true);
     }
 
@@ -273,12 +293,18 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     localStorage.setItem(storageKeyForUser(user.id), JSON.stringify(data));
 
     if (isSupabaseConfigured && supabase && user.isCloud && !user.isDemo && cloudHydrated) {
+      setSyncStatus('syncing');
       const timer = setTimeout(() => {
         supabase!
           .from('viora_user_state')
           .upsert({ user_id: user.id, data }, { onConflict: 'user_id' })
           .then(({ error }) => {
-            if (error) console.error('Viora cloud sync error:', error.message);
+            if (error) {
+              console.error('Viora cloud sync error:', error.message);
+              setSyncStatus('error');
+            } else {
+              setSyncStatus('synced');
+            }
           });
       }, 700);
       return () => clearTimeout(timer);
@@ -520,6 +546,11 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const investments = data.investments ?? [];
   const stockTrades = data.stockTrades ?? [];
   const optionTrades = data.optionTrades ?? [];
+  const operationalCosts = data.operationalCosts ?? DEFAULT_OPERATIONAL_COSTS;
+
+  const setOperationalCosts = (next: OperationalCostState) => {
+    setData((prev) => ({ ...prev, operationalCosts: next }));
+  };
 
   const addInvestment = (asset: Omit<InvestmentAsset, 'id'>) => {
     setData((prev) => ({
@@ -782,6 +813,9 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         optionTrades,
         addOptionTrade,
         deleteOptionTrade,
+        operationalCosts,
+        setOperationalCosts,
+        syncStatus,
         totalInvestmentsValue,
         totalNetWorth,
         loadDemoData,

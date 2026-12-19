@@ -2,9 +2,12 @@ import React, { useEffect, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
+  Cloud,
+  CloudOff,
   Database,
   Eye,
   EyeOff,
+  Loader2,
   LogOut,
   Menu,
   Moon,
@@ -59,6 +62,7 @@ const VioraShell: React.FC = () => {
     undoLastAction,
     loadDemoData,
     clearAllData,
+    syncStatus,
   } = useFinance();
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -235,6 +239,36 @@ const VioraShell: React.FC = () => {
             <h1 className="hidden lg:block font-display text-lg font-bold tracking-tight truncate">
               {activeTitle}
             </h1>
+            {user.isCloud && !user.isDemo && (
+              <span
+                className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium border"
+                style={{
+                  backgroundColor:
+                    syncStatus === 'error' ? 'var(--expense-soft)' : 'var(--bg-card)',
+                  borderColor: 'var(--border-subtle)',
+                  color:
+                    syncStatus === 'synced'
+                      ? 'var(--income)'
+                      : syncStatus === 'error'
+                      ? 'var(--expense)'
+                      : 'var(--text-muted)',
+                }}
+                title="Sincronização automática com PostgreSQL (Supabase)"
+              >
+                {syncStatus === 'syncing' ? (
+                  <Loader2 size={10} className="animate-spin" />
+                ) : syncStatus === 'error' ? (
+                  <CloudOff size={10} />
+                ) : (
+                  <Cloud size={10} />
+                )}
+                {syncStatus === 'syncing'
+                  ? 'Salvando...'
+                  : syncStatus === 'error'
+                  ? 'Erro sync'
+                  : 'Nuvem'}
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-2 sm:gap-2.5">

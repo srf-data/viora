@@ -350,21 +350,23 @@ export const OptionTradesTab: React.FC = () => {
    3. CUSTOS DE OPERAÇÕES (Nota de Corretagem - sem #DIV/0!)
    ========================================================= */
 export const OperationalCostsTab: React.FC = () => {
-  const { privacyMode } = useFinance();
-  const [liquidation, setLiquidation] = useState(2.75);
-  const [registration, setRegistration] = useState(0);
-  const [emoluments, setEmoluments] = useState(0.55);
-  const [iss, setIss] = useState(0.95);
-  const [brokerage, setBrokerage] = useState(4.5);
-
-  const [ops, setOps] = useState<Array<{ id: string; ticker: string; quantity: number; price: number }>>([
-    { id: 'op1', ticker: 'ITUB4', quantity: 100, price: 35.2 },
-    { id: 'op2', ticker: 'WEGE3', quantity: 50, price: 51.8 },
-  ]);
+  const { privacyMode, operationalCosts, setOperationalCosts } = useFinance();
+  const {
+    liquidationFee: liquidation,
+    registrationFee: registration,
+    emoluments,
+    iss,
+    brokeragePerOp: brokerage,
+    operations: ops,
+  } = operationalCosts;
 
   const [newTicker, setNewTicker] = useState('');
   const [newQty, setNewQty] = useState('100');
   const [newPrice, setNewPrice] = useState('');
+
+  const updateCostField = (patch: Partial<typeof operationalCosts>) => {
+    setOperationalCosts({ ...operationalCosts, ...patch });
+  };
 
   const totalFees = liquidation + registration + emoluments + iss;
   const grandVolume = ops.reduce((s, o) => s + o.quantity * o.price, 0);
@@ -380,15 +382,17 @@ export const OperationalCostsTab: React.FC = () => {
   const handleAddOp = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newTicker.trim()) return;
-    setOps((prev) => [
-      ...prev,
-      {
-        id: generateId('op'),
-        ticker: newTicker.trim().toUpperCase(),
-        quantity: parseFloat(newQty.replace(',', '.')) || 0,
-        price: parseFloat(newPrice.replace(',', '.')) || 0,
-      },
-    ]);
+    updateCostField({
+      operations: [
+        ...ops,
+        {
+          id: generateId('op'),
+          ticker: newTicker.trim().toUpperCase(),
+          quantity: parseFloat(newQty.replace(',', '.')) || 0,
+          price: parseFloat(newPrice.replace(',', '.')) || 0,
+        },
+      ],
+    });
     setNewTicker('');
     setNewPrice('');
   };
@@ -408,11 +412,11 @@ export const OperationalCostsTab: React.FC = () => {
 
         <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
           {[
-            { label: 'Taxa de Liquidação', val: liquidation, set: setLiquidation },
-            { label: 'Taxa de Registro', val: registration, set: setRegistration },
-            { label: 'Emolumentos', val: emoluments, set: setEmoluments },
-            { label: 'ISS', val: iss, set: setIss },
-            { label: 'Corretagem / ordem', val: brokerage, set: setBrokerage },
+            { label: 'Taxa de Liquidação', val: liquidation, key: 'liquidationFee' as const },
+            { label: 'Taxa de Registro', val: registration, key: 'registrationFee' as const },
+            { label: 'Emolumentos', val: emoluments, key: 'emoluments' as const },
+            { label: 'ISS', val: iss, key: 'iss' as const },
+            { label: 'Corretagem / ordem', val: brokerage, key: 'brokeragePerOp' as const },
           ].map((field) => (
             <label key={field.label} className="space-y-1">
               <span className="text-[11px] block" style={{ color: 'var(--text-muted)' }}>
@@ -422,7 +426,7 @@ export const OperationalCostsTab: React.FC = () => {
                 type="number"
                 step="0.01"
                 value={field.val}
-                onChange={(e) => field.set(parseFloat(e.target.value) || 0)}
+                onChange={(e) => updateCostField({ [field.key]: parseFloat(e.target.value) || 0 })}
                 className="viora-input w-full px-3 py-1.5 text-xs tabular-nums"
               />
             </label>
@@ -489,7 +493,7 @@ export const OperationalCostsTab: React.FC = () => {
                 </td>
                 <td className="py-2.5 pl-2 text-right">
                   <button
-                    onClick={() => setOps((prev) => prev.filter((x) => x.id !== op.id))}
+                    onClick={() => updateCostField({ operations: ops.filter((x) => x.id !== op.id) })}
                     className="p-1 rounded hover:bg-[var(--bg-muted)] cursor-pointer"
                     style={{ color: 'var(--text-muted)' }}
                   >
