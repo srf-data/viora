@@ -913,17 +913,22 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
                             />
                           )}
 
-                          {draft.isRecurring && (
-                            <span
-                              className="px-2 py-0.5 rounded-md font-medium flex items-center gap-1"
-                              style={{
-                                backgroundColor: 'var(--income-soft)',
-                                color: 'var(--income)',
-                              }}
-                            >
-                              <Repeat size={10} /> Mensal
-                            </span>
-                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateDraft(draft.tempId, { isRecurring: !draft.isRecurring })
+                            }
+                            className="px-2.5 py-1 rounded-lg text-[11px] font-medium flex items-center gap-1 border cursor-pointer transition-colors"
+                            style={{
+                              backgroundColor: draft.isRecurring ? 'var(--income-soft)' : 'var(--bg-muted)',
+                              borderColor: draft.isRecurring ? 'rgba(52, 211, 153, 0.3)' : 'var(--border-subtle)',
+                              color: draft.isRecurring ? 'var(--income)' : 'var(--text-muted)',
+                            }}
+                            title="Clique para alternar entre lançamento único e recorrente mensal"
+                          >
+                            <Repeat size={11} />
+                            {draft.isRecurring ? 'Mensal' : 'Único'}
+                          </button>
                         </div>
 
                         {draft.notes !== undefined && (
