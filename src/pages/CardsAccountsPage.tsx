@@ -80,8 +80,8 @@ export const CardsAccountsPage: React.FC = () => {
       kind: 'credit',
       brand: cBrand,
       limit: parseFloat(cLimit.replace(',', '.')) || 5000,
-      closingDay: Math.min(28, Math.max(1, parseInt(cClosing, 10) || 20)),
-      dueDay: Math.min(28, Math.max(1, parseInt(cDue, 10) || 27)),
+      closingDay: Math.min(31, Math.max(1, parseInt(cClosing, 10) || 20)),
+      dueDay: Math.min(31, Math.max(1, parseInt(cDue, 10) || 27)),
       lastFour: cLast4.slice(0, 4) || undefined,
       linkedAccountId: cAccId || accounts[0]?.id,
     });
@@ -232,7 +232,7 @@ export const CardsAccountsPage: React.FC = () => {
             <input
               type="number"
               min={1}
-              max={28}
+              max={31}
               value={cClosing}
               onChange={(e) => setCClosing(e.target.value)}
               placeholder="Dia de fechamento"
@@ -241,7 +241,7 @@ export const CardsAccountsPage: React.FC = () => {
             <input
               type="number"
               min={1}
-              max={28}
+              max={31}
               value={cDue}
               onChange={(e) => setCDue(e.target.value)}
               placeholder="Dia de vencimento"
