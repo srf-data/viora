@@ -81,6 +81,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
     getAccountBalance,
     reconcileAccountBalance,
     getCardCurrentInvoice,
+    addTransaction,
     toggleTransactionStatus,
     duplicateTransaction,
     deleteTransaction,
@@ -277,22 +278,119 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
       .sort((a, b) => b.amount - a.amount);
   }, [filteredTransactions, categories, statTab]);
 
-  // Upcoming pending bills (for credit card purchases, use the card's actual invoice due date)
+  // Upcoming pending bills + open credit card invoices (updates in real time on every new expense)
   const upcomingBills = useMemo(() => {
-    return transactions
-      .filter((t) => t.status === 'pending' && t.type === 'expense')
-      .map((t) => {
-        const card =
-          t.paymentMethod === 'credit'
-            ? cards.find((c) => c.id === t.cardId) ?? (cards.length === 1 ? cards[0] : undefined)
-            : undefined;
-        const dueDate = card
-          ? computeCardDueDateISO(t.date, card.closingDay, card.dueDay)
-          : t.date;
-        return { ...t, dueDate, cardName: card?.name };
-      })
-      .sort((a, b) => a.dueDate.localeCompare(b.dueDate))
-      .slice(0, 4);
+    const todayISO = new Date().toISOString().slice(0, 10);
+
+    type UpcomingItem = {
+      id: string;
+      kind: 'bill' | 'card_invoice';
+      description: string;
+      dueDate: string;
+      amount: number;
+      cardName?: string;
+      cardId?: string;
+      linkedAccountId?: string;
+      pendingTxIds?: string[];
+    };
+
+    const items: UpcomingItem[] = [];
+
+    // 1. Non-credit pending expenses (boletos, contas fixas, etc.)
+    for (const t of transactions) {
+      if (t.type !== 'expense' || t.status !== 'pending' || t.paymentMethod === 'credit') continue;
+      items.push({
+        id: t.id,
+        kind: 'bill',
+        description: t.description,
+        dueDate: t.date,
+        amount: t.amount,
+      });
+    }
+
+    // 2. Credit card invoices grouped by card + actual invoice dueDate (includes both completed & pending purchases)
+    const invoiceGroups = new Map<
+      string,
+      {
+        cardId: string;
+        cardName: string;
+        linkedAccountId?: string;
+        dueDate: string;
+        amount: number;
+        count: number;
+        pendingTxIds: string[];
+      }
+    >();
+
+    for (const t of transactions) {
+      if (t.type !== 'expense' || t.paymentMethod !== 'credit') continue;
+      const card =
+        cards.find((c) => c.id === t.cardId) ?? (cards.length === 1 ? cards[0] : undefined);
+      if (!card) {
+        if (t.status === 'pending') {
+          items.push({
+            id: t.id,
+            kind: 'bill',
+            description: t.description,
+            dueDate: t.date,
+            amount: t.amount,
+          });
+        }
+        continue;
+      }
+
+      const dueDate = computeCardDueDateISO(t.date, card.closingDay, card.dueDay);
+      if (dueDate < todayISO) continue;
+
+      const key = `${card.id}_${dueDate}`;
+      const existing = invoiceGroups.get(key);
+      if (existing) {
+        existing.amount = Math.round((existing.amount + t.amount) * 100) / 100;
+        existing.count += 1;
+        if (t.status === 'pending') existing.pendingTxIds.push(t.id);
+      } else {
+        invoiceGroups.set(key, {
+          cardId: card.id,
+          cardName: card.name,
+          linkedAccountId: card.linkedAccountId,
+          dueDate,
+          amount: Math.round(t.amount * 100) / 100,
+          count: 1,
+          pendingTxIds: t.status === 'pending' ? [t.id] : [],
+        });
+      }
+    }
+
+    // Subtract any invoice_payment already recorded for that card & due month
+    for (const grp of invoiceGroups.values()) {
+      const dueYM = grp.dueDate.slice(0, 7);
+      const paidAlready = transactions
+        .filter(
+          (t) =>
+            t.type === 'invoice_payment' &&
+            t.status === 'completed' &&
+            t.cardId === grp.cardId &&
+            t.date.startsWith(dueYM)
+        )
+        .reduce((s, t) => s + t.amount, 0);
+
+      const remaining = Math.round((grp.amount - paidAlready) * 100) / 100;
+      if (remaining > 0.01) {
+        items.push({
+          id: `inv_${grp.cardId}_${grp.dueDate}`,
+          kind: 'card_invoice',
+          description: `Fatura ${grp.cardName} (${grp.count} ${grp.count === 1 ? 'item' : 'itens'})`,
+          dueDate: grp.dueDate,
+          amount: remaining,
+          cardName: grp.cardName,
+          cardId: grp.cardId,
+          linkedAccountId: grp.linkedAccountId,
+          pendingTxIds: grp.pendingTxIds,
+        });
+      }
+    }
+
+    return items.sort((a, b) => a.dueDate.localeCompare(b.dueDate)).slice(0, 5);
   }, [transactions, cards]);
 
   const upcomingTotal = useMemo(
@@ -1316,7 +1414,6 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
                       <p className="text-xs font-medium truncate">{bill.description}</p>
                       <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
                         Vence em {formatShortDateBR(bill.dueDate)}
-                        {bill.cardName ? ` • ${bill.cardName}` : ''}
                       </p>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
@@ -1324,8 +1421,32 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
                         {formatBRL(bill.amount, privacyMode)}
                       </span>
                       <button
-                        onClick={() => toggleTransactionStatus(bill.id)}
-                        title="Marcar como pago"
+                        onClick={() => {
+                          if (bill.kind === 'card_invoice' && bill.cardId) {
+                            addTransaction({
+                              description: `Pagamento ${bill.description}`,
+                              amount: bill.amount,
+                              type: 'invoice_payment',
+                              categoryId: 'cat_outros',
+                              date: bill.dueDate,
+                              status: 'completed',
+                              paymentMethod: 'transfer',
+                              accountId: bill.linkedAccountId || accounts[0]?.id,
+                              cardId: bill.cardId,
+                              tags: ['fatura'],
+                            });
+                            for (const pid of bill.pendingTxIds ?? []) {
+                              toggleTransactionStatus(pid);
+                            }
+                          } else {
+                            toggleTransactionStatus(bill.id);
+                          }
+                        }}
+                        title={
+                          bill.kind === 'card_invoice'
+                            ? 'Registrar pagamento desta fatura'
+                            : 'Marcar como pago'
+                        }
                         className="p-1 rounded-lg hover:bg-[var(--income-soft)] cursor-pointer"
                         style={{ color: 'var(--income)' }}
                       >
