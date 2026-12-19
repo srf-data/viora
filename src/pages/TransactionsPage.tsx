@@ -98,7 +98,7 @@ export const TransactionsPage: React.FC<TransactionsPageProps> = ({ onOpenQuickE
       subcategory: eSubcategory.trim() || undefined,
       paymentMethod: ePaymentMethod,
       accountId: eAccountId || undefined,
-      cardId: ePaymentMethod === 'credit' ? eCardId || undefined : undefined,
+      cardId: eCardId || undefined,
       status: eStatus,
       merchant: eMerchant.trim() || undefined,
       tags: tagsArray,
@@ -662,25 +662,37 @@ export const TransactionsPage: React.FC<TransactionsPageProps> = ({ onOpenQuickE
 
               <div className="space-y-1">
                 <label className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
-                  {ePaymentMethod === 'credit' && cards.length > 0 ? 'Cartão' : 'Conta bancária'}
+                  Conta / Cartão
                 </label>
-                {ePaymentMethod === 'credit' && cards.length > 0 ? (
-                  <VioraSelect
-                    value={eCardId || cards[0].id}
-                    onChange={setECardId}
-                    options={cards.map((c) => ({ value: c.id, label: c.name }))}
-                  />
-                ) : (
-                  <VioraSelect
-                    value={eAccountId}
-                    onChange={setEAccountId}
-                    options={accounts.map((a) => ({
-                      value: a.id,
+                <VioraSelect
+                  value={eCardId ? `card:${eCardId}` : `acc:${eAccountId || accounts[0]?.id || ''}`}
+                  onChange={(val) => {
+                    if (val.startsWith('card:')) {
+                      const cid = val.slice(5);
+                      const card = cards.find((c) => c.id === cid);
+                      setECardId(cid);
+                      if (card?.linkedAccountId) setEAccountId(card.linkedAccountId);
+                      if (ePaymentMethod !== 'credit' && ePaymentMethod !== 'debit') {
+                        setEPaymentMethod('credit');
+                      }
+                    } else if (val.startsWith('acc:')) {
+                      setEAccountId(val.slice(4));
+                      setECardId('');
+                    }
+                  }}
+                  options={[
+                    ...accounts.map((a) => ({
+                      value: `acc:${a.id}`,
                       label: a.name,
                       colorDot: a.color,
-                    }))}
-                  />
-                )}
+                    })),
+                    ...cards.map((c) => ({
+                      value: `card:${c.id}`,
+                      label: `Cartão ${c.name}`,
+                      colorDot: '#8b5cf6',
+                    })),
+                  ]}
+                />
               </div>
 
               <div className="space-y-1">
