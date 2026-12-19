@@ -234,7 +234,9 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [cloudHydrated, setCloudHydrated] = useState(false);
   const [cloudLoading, setCloudLoading] = useState(false);
   const [syncStatus, setSyncStatus] = useState<'local' | 'syncing' | 'synced' | 'error'>('local');
-  const [undoStack, setUndoStack] = useState<Transaction[][]>([]);
+  const [undoStack, setUndoStack] = useState<
+    Array<{ transactions?: Transaction[]; investments?: InvestmentAsset[] }>
+  >([]);
   const [toast, setToast] = useState<ToastMessage | null>(null);
 
   // Sync theme to document root
@@ -374,7 +376,11 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const togglePrivacyMode = () => setPrivacyMode((prev) => !prev);
 
   const pushUndo = (prevTxs: Transaction[]) => {
-    setUndoStack((stack) => [...stack.slice(-10), prevTxs]);
+    setUndoStack((stack) => [...stack.slice(-10), { transactions: prevTxs }]);
+  };
+
+  const pushInvestmentsUndo = (prevInvs: InvestmentAsset[]) => {
+    setUndoStack((stack) => [...stack.slice(-10), { investments: prevInvs }]);
   };
 
   const addTransaction = (
@@ -473,7 +479,11 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setUndoStack((stack) => {
       if (stack.length === 0) return stack;
       const last = stack[stack.length - 1];
-      setData((prev) => ({ ...prev, transactions: last }));
+      setData((prev) => ({
+        ...prev,
+        ...(last.transactions !== undefined ? { transactions: last.transactions } : {}),
+        ...(last.investments !== undefined ? { investments: last.investments } : {}),
+      }));
       setToast({ id: generateId('toast'), text: 'Última ação desfeita.' });
       return stack.slice(0, -1);
     });
@@ -745,7 +755,9 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     movementId: string,
     patch: Partial<Omit<InvestmentMovement, 'id'>>
   ) => {
-    setData((prev) => ({
+    setData((prev) => {
+      pushInvestmentsUndo(prev.investments ?? []);
+      return {
       ...prev,
       investments: (prev.investments ?? []).map((inv) => {
         if (inv.id !== id) return inv;
@@ -771,8 +783,9 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
           previousYield: calc.previousYield,
         };
       }),
-    }));
-    showToast('Lançamento atualizado e saldo recalculado.');
+    };
+    });
+    showToast('Lançamento atualizado e saldo recalculado.', true);
   };
 
   const updateInvestmentDetails = (
@@ -789,7 +802,9 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       currentTotal?: number;
     }
   ) => {
-    setData((prev) => ({
+    setData((prev) => {
+      pushInvestmentsUndo(prev.investments ?? []);
+      return {
       ...prev,
       investments: (prev.investments ?? []).map((inv) => {
         if (inv.id !== id) return inv;
@@ -938,12 +953,15 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
           previousYield: calc.previousYield,
         };
       }),
-    }));
-    showToast('Dados do investimento atualizados e saldo recalculado.');
+    };
+    });
+    showToast('Dados do investimento atualizados e saldo recalculado.', true);
   };
 
   const deleteInvestmentMovement = (id: string, movementId: string) => {
-    setData((prev) => ({
+    setData((prev) => {
+      pushInvestmentsUndo(prev.investments ?? []);
+      return {
       ...prev,
       investments: (prev.investments ?? []).map((inv) => {
         if (inv.id !== id) return inv;
@@ -957,8 +975,9 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
           previousYield: calc.previousYield,
         };
       }),
-    }));
-    showToast('Movimentação removida e saldo recalculado.');
+    };
+    });
+    showToast('Movimentação removida e saldo recalculado.', true);
   };
 
   const applyCdiYieldUntilToday = (
@@ -970,7 +989,9 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     let updatedCount = 0;
     let totalAdded = 0;
 
-    setData((prev) => ({
+    setData((prev) => {
+      pushInvestmentsUndo(prev.investments ?? []);
+      return {
       ...prev,
       investments: (prev.investments ?? []).map((inv) => {
         if (targetId !== 'all' && inv.id !== targetId) return inv;
@@ -1021,14 +1042,16 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
           lastYieldCalcDate: todayISO,
         };
       }),
-    }));
+    };
+    });
 
     if (updatedCount > 0) {
       showToast(
         `Rendimento CDI atualizado em ${updatedCount} ativo(s): +${totalAdded.toLocaleString('pt-BR', {
           style: 'currency',
           currency: 'BRL',
-        })}.`
+        })}.`,
+        true
       );
     } else {
       showToast('Todos os ativos CDI já estão atualizados até hoje (ou sem data de aplicação anterior a hoje).');

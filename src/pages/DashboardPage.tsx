@@ -201,6 +201,29 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
     return result;
   }, [transactions, selectedCardId, filterAccountId, filterCategoryId]);
 
+  // Clean, round Y-axis ticks for Cashflow (always includes 0 and never wraps labels)
+  const cashflowYAxis = useMemo(() => {
+    const maxInc = Math.max(0, ...cashflowData.map((d) => d.income));
+    const maxExp = Math.max(0, ...cashflowData.map((d) => d.expenseAbs));
+    const peak = Math.max(maxInc, maxExp, 100);
+
+    // Choose a clean human step so there are ~4-6 ticks total
+    const rawStep = peak / 2.6;
+    const magnitude = Math.pow(10, Math.floor(Math.log10(rawStep)));
+    const normalized = rawStep / magnitude;
+    const niceMult = normalized <= 1 ? 1 : normalized <= 2 ? 2 : normalized <= 2.5 ? 2.5 : normalized <= 5 ? 5 : 10;
+    const step = Math.max(100, niceMult * magnitude);
+
+    const yMax = Math.max(step, Math.ceil((maxInc * 1.15) / step) * step);
+    const yMin = maxExp > 0 ? -Math.ceil((maxExp * 1.22) / step) * step : 0;
+
+    const ticks: number[] = [];
+    for (let v = yMin; v <= yMax; v += step) {
+      ticks.push(Math.round(v));
+    }
+    return { domain: [yMin, yMax] as [number, number], ticks };
+  }, [cashflowData]);
+
   // Previsto x Realizado by expense categories (respects category filter)
   const budgetComparisonData = useMemo(() => {
     const expenseCats = categories.filter((c) => c.type === 'expense');
@@ -784,12 +807,15 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
                       tick={{ fill: 'var(--text-muted)', fontSize: 10 }}
                       axisLine={false}
                       tickLine={false}
-                      width={56}
-                      domain={[
-                        (dataMin: number) => (dataMin < 0 ? Math.floor(dataMin * 1.32) : 0),
-                        (dataMax: number) => (dataMax > 0 ? Math.ceil(dataMax * 1.18) : 100),
-                      ]}
-                      tickFormatter={(v) => (privacyMode ? '••' : `R$ ${formatChartValue(v)}`)}
+                      width={64}
+                      domain={cashflowYAxis.domain}
+                      ticks={cashflowYAxis.ticks}
+                      tickFormatter={(v: number) => {
+                        if (privacyMode) return '••';
+                        if (v === 0) return 'R$ 0';
+                        const sign = v < 0 ? '-' : '';
+                        return `${sign}R$ ${formatChartValue(v)}`;
+                      }}
                     />
                     <ReferenceLine y={0} stroke="var(--border-strong)" />
                     <Tooltip
