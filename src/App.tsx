@@ -236,7 +236,11 @@ const VioraShell: React.FC = () => {
                     <NavIcon section={item.id} active={active} />
                   </span>
                   {!sidebarCollapsed && (
-                    <span className="truncate group-hover:text-[var(--text-primary)] transition-colors">
+                    <span
+                      className={`truncate transition-colors ${
+                        active ? 'text-white' : 'group-hover:text-[var(--text-primary)]'
+                      }`}
+                    >
                       {item.label}
                     </span>
                   )}
