@@ -124,6 +124,15 @@ export const InvestmentsPage: React.FC = () => {
     [investments, redeemAssetId]
   );
 
+  useEffect(() => {
+    if (!redeemAssetId) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setRedeemAssetId(null);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [redeemAssetId]);
+
   // Official BCB CDI & Selic state (fetched live from api.bcb.gov.br when available)
   const [cdiAnnual, setCdiAnnual] = useState<number>(11.15);
   const [selicAnnual, setSelicAnnual] = useState<number>(11.25);

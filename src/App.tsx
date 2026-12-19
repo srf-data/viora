@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -71,6 +71,18 @@ const VioraShell: React.FC = () => {
   const [quickEntryMode, setQuickEntryMode] = useState<'smart' | 'manual' | 'import'>('smart');
   const [cmdOpen, setCmdOpen] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const profileMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!profileMenuOpen) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (profileMenuRef.current && !profileMenuRef.current.contains(e.target as Node)) {
+        setProfileMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, [profileMenuOpen]);
 
   // Global Ctrl+K shortcut for Command Palette
   useEffect(() => {
@@ -332,7 +344,7 @@ const VioraShell: React.FC = () => {
             </button>
 
             {/* User Avatar & Dropdown */}
-            <div className="relative">
+            <div ref={profileMenuRef} className="relative">
               <button
                 onClick={() => setProfileMenuOpen((v) => !v)}
                 className="flex items-center gap-2 pl-1.5 pr-2.5 py-1 rounded-xl border cursor-pointer"

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Bookmark,
@@ -68,6 +68,25 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
   const [locStatus, setLocStatus] = useState<string | null>(null);
   const [placePickerOpen, setPlacePickerOpen] = useState(false);
   const [customPlaceInput, setCustomPlaceInput] = useState('');
+  const placePickerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!placePickerOpen) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (placePickerRef.current && !placePickerRef.current.contains(e.target as Node)) {
+        setPlacePickerOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPlacePickerOpen(false);
+    };
+    document.addEventListener('mousedown', onDocClick);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [placePickerOpen]);
 
   // Recent establishments extracted automatically from user transaction history
   const recentPlaces = useMemo(() => {
@@ -486,7 +505,7 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
           })}
         </div>
 
-        <div className="relative">
+        <div ref={placePickerRef} className="relative">
           <div className="flex items-center gap-1">
             <button
               type="button"
@@ -670,7 +689,7 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
       {/* MODE 1: SMART NATURAL LANGUAGE */}
       {mode === 'smart' && (
         <div className="space-y-4">
-          <div className="relative">
+          <div ref={placePickerRef} className="relative">
             <textarea
               rows={embedded ? 2 : 3}
               value={nlpText}
@@ -1411,6 +1430,15 @@ export const QuickEntryModal: React.FC<{
   onClose: () => void;
   initialMode?: 'smart' | 'manual' | 'import';
 }> = ({ open, onClose, initialMode = 'smart' }) => {
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
   if (!open) return null;
   return (
     <div
