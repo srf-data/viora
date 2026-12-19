@@ -1,0 +1,715 @@
+import React, { useMemo, useState } from 'react';
+import { Check, Pencil, Trash2, X } from 'lucide-react';
+import { useFinance } from '../store/financeStore';
+import { InvestmentMovementType } from '../types/finance';
+import { formatBRL, formatDateBR } from '../utils/formatters';
+import { ensureBaselineMovements, getInvestmentSummary } from '../utils/investmentExcel';
+import { VioraDatePicker } from './ui/VioraDatePicker';
+import { VioraSelect } from './ui/VioraSelect';
+
+const MONTH_PT = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
+
+function formatYearMonth(ym: string): string {
+  const [y, m] = ym.split('-');
+  const idx = parseInt(m, 10) - 1;
+  if (isNaN(idx) || idx < 0 || idx > 11) return ym;
+  return `${MONTH_PT[idx]}/${y}`;
+}
+
+function parseMoney(raw: string): number {
+  const s = raw.replace(/[R$\s]/g, '').trim();
+  if (!s) return 0;
+  if (s.includes(',') && s.includes('.')) {
+    return parseFloat(s.replace(/\./g, '').replace(',', '.')) || 0;
+  }
+  return parseFloat(s.replace(',', '.')) || 0;
+}
+
+export const InvestmentStatementTab: React.FC = () => {
+  const {
+    investments,
+    privacyMode,
+    updateInvestmentDetails,
+    updateInvestmentMovement,
+    deleteInvestmentMovement,
+  } = useFinance();
+
+  // Filters for monthly/detailed statement
+  const [filterAssetId, setFilterAssetId] = useState<string>('all');
+  const [filterMonth, setFilterMonth] = useState<string>('all');
+
+  // Inline edit state for Total table
+  const [editingAssetId, setEditingAssetId] = useState<string | null>(null);
+  const [editTicker, setEditTicker] = useState('');
+  const [editBroker, setEditBroker] = useState('');
+  const [editSector, setEditSector] = useState('');
+  const [editCdi, setEditCdi] = useState('');
+  const [editTotalIn, setEditTotalIn] = useState('');
+  const [editTotalYield, setEditTotalYield] = useState('');
+
+  // Inline edit state for Detailed movement row
+  const [editingMovKey, setEditingMovKey] = useState<string | null>(null);
+  const [editMovType, setEditMovType] = useState<InvestmentMovementType>('aporte');
+  const [editMovDate, setEditMovDate] = useState('');
+  const [editMovAmount, setEditMovAmount] = useState('');
+  const [editMovNote, setEditMovNote] = useState('');
+
+  const assetSummaries = useMemo(
+    () =>
+      investments.map((asset) => ({
+        asset,
+        summary: getInvestmentSummary(asset),
+      })),
+    [investments]
+  );
+
+  const grandTotals = useMemo(() => {
+    return assetSummaries.reduce(
+      (acc, item) => ({
+        totalIn: acc.totalIn + item.summary.totalIn,
+        totalOut: acc.totalOut + item.summary.totalOut,
+        totalYield: acc.totalYield + item.summary.totalYield,
+        netInvested: acc.netInvested + item.summary.netInvested,
+        currentBalance: acc.currentBalance + item.summary.currentBalance,
+      }),
+      { totalIn: 0, totalOut: 0, totalYield: 0, netInvested: 0, currentBalance: 0 }
+    );
+  }, [assetSummaries]);
+
+  // Flatten all movements across investments
+  const allMovements = useMemo(() => {
+    const rows: Array<{
+      assetId: string;
+      assetTicker: string;
+      assetBroker?: string;
+      movId: string;
+      isPersisted: boolean;
+      type: InvestmentMovementType;
+      amount: number;
+      date: string;
+      note?: string;
+    }> = [];
+
+    for (const inv of investments) {
+      if (filterAssetId !== 'all' && inv.id !== filterAssetId) continue;
+      const persistedIds = new Set((inv.movements ?? []).map((m) => m.id));
+      const movs = ensureBaselineMovements(inv);
+      for (const m of movs) {
+        rows.push({
+          assetId: inv.id,
+          assetTicker: inv.ticker,
+          assetBroker: inv.broker,
+          movId: m.id,
+          isPersisted: persistedIds.has(m.id),
+          type: m.type,
+          amount: m.amount,
+          date: m.date,
+          note: m.note,
+        });
+      }
+    }
+
+    return rows.sort((a, b) => b.date.localeCompare(a.date));
+  }, [investments, filterAssetId]);
+
+  // Available months for dropdown
+  const availableMonths = useMemo(() => {
+    const set = new Set<string>();
+    for (const r of allMovements) {
+      if (r.date && r.date.length >= 7) set.add(r.date.slice(0, 7));
+    }
+    return Array.from(set).sort((a, b) => b.localeCompare(a));
+  }, [allMovements]);
+
+  // Monthly aggregated statement
+  const monthlyStatement = useMemo(() => {
+    const map = new Map<
+      string,
+      { ym: string; entradas: number; saidas: number; rendimentos: number; count: number }
+    >();
+
+    for (const r of allMovements) {
+      const ym = r.date.slice(0, 7);
+      const cur = map.get(ym) ?? { ym, entradas: 0, saidas: 0, rendimentos: 0, count: 0 };
+      if (r.type === 'aporte') cur.entradas += r.amount;
+      else if (r.type === 'resgate') cur.saidas += r.amount;
+      else if (r.type === 'rendimento') cur.rendimentos += r.amount;
+      cur.count += 1;
+      map.set(ym, cur);
+    }
+
+    // Compute running cumulative balance in chronological order, then display newest first
+    const chrono = Array.from(map.values()).sort((a, b) => a.ym.localeCompare(b.ym));
+    let running = 0;
+    const withBalance = chrono.map((row) => {
+      const net = row.entradas - row.saidas + row.rendimentos;
+      running = Math.max(0, running + net);
+      return { ...row, net, cumulativeBalance: running };
+    });
+
+    return withBalance.reverse();
+  }, [allMovements]);
+
+  const filteredDetailedMovements = useMemo(() => {
+    if (filterMonth === 'all') return allMovements;
+    return allMovements.filter((r) => r.date.startsWith(filterMonth));
+  }, [allMovements, filterMonth]);
+
+  const startEditAsset = (assetId: string) => {
+    const item = assetSummaries.find((x) => x.asset.id === assetId);
+    if (!item) return;
+    setEditingAssetId(assetId);
+    setEditTicker(item.asset.ticker);
+    setEditBroker(item.asset.broker ?? '');
+    setEditSector(item.asset.sector ?? '');
+    setEditCdi(item.asset.cdiPercent ? String(item.asset.cdiPercent) : '');
+    setEditTotalIn(String(item.summary.totalIn.toFixed(2)).replace('.', ','));
+    setEditTotalYield(String(item.summary.totalYield.toFixed(2)).replace('.', ','));
+  };
+
+  const saveEditAsset = (assetId: string) => {
+    updateInvestmentDetails(assetId, {
+      ticker: editTicker,
+      broker: editBroker,
+      sector: editSector,
+      cdiPercent: editCdi.trim() ? parseMoney(editCdi) : 0,
+      totalIn: parseMoney(editTotalIn),
+      totalYield: parseMoney(editTotalYield),
+    });
+    setEditingAssetId(null);
+  };
+
+  const startEditMov = (row: (typeof allMovements)[number]) => {
+    setEditingMovKey(`${row.assetId}:${row.movId}`);
+    setEditMovType(row.type);
+    setEditMovDate(row.date);
+    setEditMovAmount(String(row.amount.toFixed(2)).replace('.', ','));
+    setEditMovNote(row.note ?? '');
+  };
+
+  const saveEditMov = (assetId: string, movId: string) => {
+    const val = parseMoney(editMovAmount);
+    if (val <= 0) return;
+    updateInvestmentMovement(assetId, movId, {
+      type: editMovType,
+      date: editMovDate,
+      amount: val,
+      note: editMovNote.trim() || undefined,
+    });
+    setEditingMovKey(null);
+  };
+
+  const grandGain = grandTotals.currentBalance - grandTotals.netInvested;
+  const grandGainPct = grandTotals.netInvested > 0 ? (grandGain / grandTotals.netInvested) * 100 : 0;
+
+  return (
+    <div className="space-y-5">
+      {/* 1. EXTRATO TOTAL POR ATIVO (EDITÁVEL) */}
+      <div className="viora-card p-4 sm:p-5 space-y-3 overflow-x-auto">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-semibold">Extrato Total por Investimento</h3>
+            <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+              Clique em <strong>Editar</strong> em qualquer linha para corrigir rendimentos, entradas, nome, banco ou % CDI — o saldo final recalcula na hora.
+            </p>
+          </div>
+        </div>
+
+        {assetSummaries.length === 0 ? (
+          <p className="text-xs py-8 text-center" style={{ color: 'var(--text-muted)' }}>
+            Nenhum investimento cadastrado ainda.
+          </p>
+        ) : (
+          <table className="w-full text-[11.5px] min-w-[780px]">
+            <thead>
+              <tr
+                className="border-b text-left"
+                style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
+              >
+                <th className="pb-2.5 pr-3 font-medium">Ativo / Caixinha</th>
+                <th className="pb-2.5 px-2 font-medium">Banco / Produto</th>
+                <th className="pb-2.5 px-2 text-right font-medium">% CDI</th>
+                <th className="pb-2.5 px-2.5 text-right font-medium">Entradas</th>
+                <th className="pb-2.5 px-2.5 text-right font-medium">Saídas</th>
+                <th className="pb-2.5 px-2.5 text-right font-medium">Rendimentos</th>
+                <th className="pb-2.5 px-2.5 text-right font-medium">Saldo Final</th>
+                <th className="pb-2.5 px-2 text-right font-medium">Rentab.</th>
+                <th className="pb-2.5 pl-2 text-right font-medium">Ação</th>
+              </tr>
+            </thead>
+            <tbody>
+              {assetSummaries.map(({ asset, summary }) => {
+                const isEditing = editingAssetId === asset.id;
+                return (
+                  <tr
+                    key={asset.id}
+                    className="border-b last:border-none hover:bg-[var(--bg-hover)]/40"
+                    style={{ borderColor: 'var(--border-subtle)' }}
+                  >
+                    <td className="py-2.5 pr-3">
+                      {isEditing ? (
+                        <input
+                          type="text"
+                          value={editTicker}
+                          onChange={(e) => setEditTicker(e.target.value)}
+                          className="viora-input w-full min-w-[130px] px-2 py-1 text-xs"
+                          placeholder="Nome do ativo"
+                        />
+                      ) : (
+                        <span className="font-semibold">{asset.ticker}</span>
+                      )}
+                    </td>
+
+                    <td className="py-2.5 px-2" style={{ color: 'var(--text-secondary)' }}>
+                      {isEditing ? (
+                        <div className="flex items-center gap-1">
+                          <input
+                            type="text"
+                            value={editBroker}
+                            onChange={(e) => setEditBroker(e.target.value)}
+                            className="viora-input w-24 px-2 py-1 text-xs"
+                            placeholder="Banco"
+                          />
+                          <input
+                            type="text"
+                            value={editSector}
+                            onChange={(e) => setEditSector(e.target.value)}
+                            className="viora-input w-28 px-2 py-1 text-xs"
+                            placeholder="Produto"
+                          />
+                        </div>
+                      ) : (
+                        <span>
+                          {asset.broker || '—'}
+                          {asset.sector ? ` • ${asset.sector}` : ''}
+                        </span>
+                      )}
+                    </td>
+
+                    <td className="py-2.5 px-2 text-right tabular-nums">
+                      {isEditing ? (
+                        <input
+                          type="text"
+                          value={editCdi}
+                          onChange={(e) => setEditCdi(e.target.value)}
+                          className="viora-input w-16 px-2 py-1 text-xs text-right tabular-nums"
+                          placeholder="100"
+                        />
+                      ) : asset.cdiPercent ? (
+                        <span style={{ color: 'var(--accent-secondary)' }}>{asset.cdiPercent}%</span>
+                      ) : (
+                        <span style={{ color: 'var(--text-muted)' }}>—</span>
+                      )}
+                    </td>
+
+                    <td className="py-2.5 px-2.5 text-right tabular-nums">
+                      {isEditing ? (
+                        <input
+                          type="text"
+                          value={editTotalIn}
+                          onChange={(e) => setEditTotalIn(e.target.value)}
+                          className="viora-input w-24 px-2 py-1 text-xs text-right tabular-nums"
+                        />
+                      ) : (
+                        formatBRL(summary.totalIn, privacyMode)
+                      )}
+                    </td>
+
+                    <td className="py-2.5 px-2.5 text-right tabular-nums" style={{ color: summary.totalOut > 0 ? 'var(--expense)' : 'var(--text-muted)' }}>
+                      {summary.totalOut > 0 ? `−${formatBRL(summary.totalOut, privacyMode)}` : formatBRL(0, privacyMode)}
+                    </td>
+
+                    <td className="py-2.5 px-2.5 text-right tabular-nums font-medium" style={{ color: 'var(--income)' }}>
+                      {isEditing ? (
+                        <input
+                          type="text"
+                          value={editTotalYield}
+                          onChange={(e) => setEditTotalYield(e.target.value)}
+                          className="viora-input w-24 px-2 py-1 text-xs text-right tabular-nums"
+                          title="Corrija aqui o valor total de rendimentos"
+                        />
+                      ) : (
+                        `+${formatBRL(summary.totalYield, privacyMode)}`
+                      )}
+                    </td>
+
+                    <td className="py-2.5 px-2.5 text-right tabular-nums font-semibold">
+                      {isEditing
+                        ? formatBRL(
+                            Math.max(
+                              0,
+                              parseMoney(editTotalIn) - summary.totalOut + parseMoney(editTotalYield)
+                            ),
+                            privacyMode
+                          )
+                        : formatBRL(summary.currentBalance, privacyMode)}
+                    </td>
+
+                    <td className="py-2.5 px-2 text-right tabular-nums whitespace-nowrap">
+                      <span
+                        className="font-semibold"
+                        style={{ color: summary.gain >= 0 ? 'var(--income)' : 'var(--expense)' }}
+                      >
+                        {summary.gain >= 0 ? '+' : ''}
+                        {summary.gainPct.toFixed(1)}%
+                      </span>
+                    </td>
+
+                    <td className="py-2.5 pl-2 text-right whitespace-nowrap">
+                      {isEditing ? (
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => saveEditAsset(asset.id)}
+                            className="px-2 py-1 rounded-lg text-[10.5px] font-semibold text-white inline-flex items-center gap-1 cursor-pointer"
+                            style={{ backgroundColor: 'var(--accent-primary)' }}
+                          >
+                            <Check size={12} /> Salvar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingAssetId(null)}
+                            className="p-1 rounded-lg hover:bg-[var(--bg-muted)] cursor-pointer"
+                            style={{ color: 'var(--text-muted)' }}
+                          >
+                            <X size={13} />
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => startEditAsset(asset.id)}
+                          className="px-2.5 py-1 rounded-lg text-[10.5px] font-medium inline-flex items-center gap-1 cursor-pointer hover:opacity-90"
+                          style={{
+                            backgroundColor: 'var(--bg-muted)',
+                            color: 'var(--text-secondary)',
+                          }}
+                        >
+                          <Pencil size={11} /> Editar
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+            <tfoot>
+              <tr
+                className="border-t-2 font-semibold"
+                style={{ borderColor: 'var(--border-strong)' }}
+              >
+                <td className="pt-3 pr-3" colSpan={3}>
+                  Total Geral ({assetSummaries.length} ativo{assetSummaries.length === 1 ? '' : 's'})
+                </td>
+                <td className="pt-3 px-2.5 text-right tabular-nums">
+                  {formatBRL(grandTotals.totalIn, privacyMode)}
+                </td>
+                <td className="pt-3 px-2.5 text-right tabular-nums" style={{ color: 'var(--expense)' }}>
+                  {grandTotals.totalOut > 0 ? `−${formatBRL(grandTotals.totalOut, privacyMode)}` : formatBRL(0, privacyMode)}
+                </td>
+                <td className="pt-3 px-2.5 text-right tabular-nums" style={{ color: 'var(--income)' }}>
+                  +{formatBRL(grandTotals.totalYield, privacyMode)}
+                </td>
+                <td className="pt-3 px-2.5 text-right tabular-nums">
+                  {formatBRL(grandTotals.currentBalance, privacyMode)}
+                </td>
+                <td
+                  className="pt-3 px-2 text-right tabular-nums"
+                  style={{ color: grandGain >= 0 ? 'var(--income)' : 'var(--expense)' }}
+                >
+                  {grandGain >= 0 ? '+' : ''}
+                  {grandGainPct.toFixed(1)}%
+                </td>
+                <td />
+              </tr>
+            </tfoot>
+          </table>
+        )}
+      </div>
+
+      {/* 2. EXTRATO MENSAL CONSOLIDADO */}
+      <div className="viora-card p-4 sm:p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-semibold">Extrato Mensal de Investimentos</h3>
+            <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+              Acompanhe mês a mês suas entradas, saídas, rendimentos e evolução acumulada.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="w-44">
+              <VioraSelect
+                value={filterAssetId}
+                onChange={setFilterAssetId}
+                options={[
+                  { value: 'all', label: 'Todos os ativos' },
+                  ...investments.map((inv) => ({
+                    value: inv.id,
+                    label: inv.ticker,
+                  })),
+                ]}
+              />
+            </div>
+            <div className="w-36">
+              <VioraSelect
+                value={filterMonth}
+                onChange={setFilterMonth}
+                options={[
+                  { value: 'all', label: 'Todos os meses' },
+                  ...availableMonths.map((ym) => ({
+                    value: ym,
+                    label: formatYearMonth(ym),
+                  })),
+                ]}
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* Tabela Resumo Mensal */}
+        <div className="overflow-x-auto">
+          {monthlyStatement.length === 0 ? (
+            <p className="text-xs py-6 text-center" style={{ color: 'var(--text-muted)' }}>
+              Nenhuma movimentação de investimento encontrada para o filtro selecionado.
+            </p>
+          ) : (
+            <table className="w-full text-[11.5px] min-w-[620px]">
+              <thead>
+                <tr
+                  className="border-b text-left"
+                  style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
+                >
+                  <th className="pb-2.5 pr-3 font-medium">Mês</th>
+                  <th className="pb-2.5 px-2 text-right font-medium">Lançamentos</th>
+                  <th className="pb-2.5 px-3 text-right font-medium">Entradas</th>
+                  <th className="pb-2.5 px-3 text-right font-medium">Saídas</th>
+                  <th className="pb-2.5 px-3 text-right font-medium">Rendimentos</th>
+                  <th className="pb-2.5 px-3 text-right font-medium">Resultado do Mês</th>
+                  <th className="pb-2.5 pl-3 text-right font-medium">Saldo Acumulado</th>
+                </tr>
+              </thead>
+              <tbody>
+                {monthlyStatement
+                  .filter((row) => filterMonth === 'all' || row.ym === filterMonth)
+                  .map((row) => (
+                    <tr
+                      key={row.ym}
+                      className="border-b last:border-none hover:bg-[var(--bg-hover)]/40 cursor-pointer"
+                      style={{ borderColor: 'var(--border-subtle)' }}
+                      onClick={() =>
+                        setFilterMonth((prev) => (prev === row.ym ? 'all' : row.ym))
+                      }
+                      title="Clique para filtrar os lançamentos deste mês abaixo"
+                    >
+                      <td className="py-2.5 pr-3 font-semibold">{formatYearMonth(row.ym)}</td>
+                      <td className="py-2.5 px-2 text-right tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                        {row.count}
+                      </td>
+                      <td className="py-2.5 px-3 text-right tabular-nums" style={{ color: 'var(--accent-secondary)' }}>
+                        +{formatBRL(row.entradas, privacyMode)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right tabular-nums" style={{ color: row.saidas > 0 ? 'var(--expense)' : 'var(--text-muted)' }}>
+                        {row.saidas > 0 ? `−${formatBRL(row.saidas, privacyMode)}` : formatBRL(0, privacyMode)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right tabular-nums font-medium" style={{ color: 'var(--income)' }}>
+                        +{formatBRL(row.rendimentos, privacyMode)}
+                      </td>
+                      <td
+                        className="py-2.5 px-3 text-right tabular-nums font-semibold"
+                        style={{ color: row.net >= 0 ? 'var(--income)' : 'var(--expense)' }}
+                      >
+                        {row.net >= 0 ? '+' : ''}
+                        {formatBRL(row.net, privacyMode)}
+                      </td>
+                      <td className="py-2.5 pl-3 text-right tabular-nums font-semibold">
+                        {formatBRL(row.cumulativeBalance, privacyMode)}
+                      </td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+
+        {/* Lançamentos Detalhados do Extrato (com edição inline) */}
+        <div className="pt-3 border-t space-y-2.5" style={{ borderColor: 'var(--border-subtle)' }}>
+          <div className="flex items-center justify-between">
+            <h4 className="text-xs font-semibold">
+              Lançamentos do Extrato ({filteredDetailedMovements.length})
+              {filterMonth !== 'all' && ` • ${formatYearMonth(filterMonth)}`}
+            </h4>
+            {filterMonth !== 'all' && (
+              <button
+                type="button"
+                onClick={() => setFilterMonth('all')}
+                className="text-[11px] underline cursor-pointer"
+                style={{ color: 'var(--accent-secondary)' }}
+              >
+                Ver todos os meses
+              </button>
+            )}
+          </div>
+
+          {filteredDetailedMovements.length === 0 ? (
+            <p className="text-xs py-4 text-center" style={{ color: 'var(--text-muted)' }}>
+              Nenhum lançamento neste período.
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-[11.5px] min-w-[680px]">
+                <thead>
+                  <tr
+                    className="border-b text-left"
+                    style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
+                  >
+                    <th className="pb-2 pr-2 font-medium">Data</th>
+                    <th className="pb-2 px-2 font-medium">Ativo</th>
+                    <th className="pb-2 px-2 font-medium">Tipo</th>
+                    <th className="pb-2 px-2 font-medium">Observação</th>
+                    <th className="pb-2 px-2 text-right font-medium">Valor</th>
+                    <th className="pb-2 pl-2 text-right font-medium">Ação</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredDetailedMovements.map((row) => {
+                    const rowKey = `${row.assetId}:${row.movId}`;
+                    const isEditing = editingMovKey === rowKey;
+                    const badge =
+                      row.type === 'aporte'
+                        ? { bg: 'var(--accent-soft)', color: 'var(--accent-secondary)', label: 'Entrada', prefix: '+' }
+                        : row.type === 'resgate'
+                        ? { bg: 'var(--expense-soft)', color: 'var(--expense)', label: 'Saída', prefix: '−' }
+                        : { bg: 'var(--income-soft)', color: 'var(--income)', label: 'Rendimento', prefix: '+' };
+
+                    return (
+                      <tr
+                        key={rowKey}
+                        className="border-b last:border-none hover:bg-[var(--bg-hover)]/40"
+                        style={{ borderColor: 'var(--border-subtle)' }}
+                      >
+                        <td className="py-2 pr-2 whitespace-nowrap">
+                          {isEditing ? (
+                            <div className="w-32">
+                              <VioraDatePicker value={editMovDate} onChange={setEditMovDate} />
+                            </div>
+                          ) : (
+                            <span className="tabular-nums">{formatDateBR(row.date)}</span>
+                          )}
+                        </td>
+
+                        <td className="py-2 px-2 font-medium">
+                          {row.assetTicker}
+                          {row.assetBroker && (
+                            <span className="text-[10px] ml-1" style={{ color: 'var(--text-muted)' }}>
+                              ({row.assetBroker})
+                            </span>
+                          )}
+                        </td>
+
+                        <td className="py-2 px-2">
+                          {isEditing ? (
+                            <div className="w-32">
+                              <VioraSelect
+                                value={editMovType}
+                                onChange={(v) => setEditMovType(v as InvestmentMovementType)}
+                                options={[
+                                  { value: 'aporte', label: 'Entrada' },
+                                  { value: 'resgate', label: 'Saída' },
+                                  { value: 'rendimento', label: 'Rendimento' },
+                                ]}
+                              />
+                            </div>
+                          ) : (
+                            <span
+                              className="px-2 py-0.5 rounded text-[10px] font-semibold"
+                              style={{ backgroundColor: badge.bg, color: badge.color }}
+                            >
+                              {badge.label}
+                            </span>
+                          )}
+                        </td>
+
+                        <td className="py-2 px-2" style={{ color: 'var(--text-secondary)' }}>
+                          {isEditing ? (
+                            <input
+                              type="text"
+                              value={editMovNote}
+                              onChange={(e) => setEditMovNote(e.target.value)}
+                              className="viora-input w-full min-w-[140px] px-2 py-1 text-xs"
+                              placeholder="Observação"
+                            />
+                          ) : (
+                            <span>{row.note || '—'}</span>
+                          )}
+                        </td>
+
+                        <td className="py-2 px-2 text-right tabular-nums font-semibold" style={{ color: badge.color }}>
+                          {isEditing ? (
+                            <input
+                              type="text"
+                              value={editMovAmount}
+                              onChange={(e) => setEditMovAmount(e.target.value)}
+                              className="viora-input w-24 px-2 py-1 text-xs text-right tabular-nums"
+                            />
+                          ) : (
+                            `${badge.prefix}${formatBRL(row.amount, privacyMode)}`
+                          )}
+                        </td>
+
+                        <td className="py-2 pl-2 text-right whitespace-nowrap">
+                          {isEditing ? (
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => saveEditMov(row.assetId, row.movId)}
+                                className="px-2 py-1 rounded-lg text-[10px] font-semibold text-white inline-flex items-center gap-1 cursor-pointer"
+                                style={{ backgroundColor: 'var(--accent-primary)' }}
+                              >
+                                <Check size={11} /> Salvar
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingMovKey(null)}
+                                className="p-1 rounded hover:bg-[var(--bg-muted)] cursor-pointer"
+                                style={{ color: 'var(--text-muted)' }}
+                              >
+                                <X size={12} />
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => startEditMov(row)}
+                                className="p-1 rounded hover:bg-[var(--bg-muted)] cursor-pointer"
+                                style={{ color: 'var(--text-muted)' }}
+                                title="Editar lançamento"
+                              >
+                                <Pencil size={12} />
+                              </button>
+                              {row.isPersisted && (
+                                <button
+                                  type="button"
+                                  onClick={() => deleteInvestmentMovement(row.assetId, row.movId)}
+                                  className="p-1 rounded hover:bg-[var(--bg-muted)] cursor-pointer"
+                                  style={{ color: 'var(--text-muted)' }}
+                                  title="Excluir lançamento"
+                                >
+                                  <Trash2 size={12} />
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

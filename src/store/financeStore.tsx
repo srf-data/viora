@@ -112,7 +112,25 @@ interface FinanceContextValue {
     movement: Omit<InvestmentMovement, 'id'>,
     options?: { syncAccountId?: string }
   ) => void;
+  updateInvestmentMovement: (
+    id: string,
+    movementId: string,
+    patch: Partial<Omit<InvestmentMovement, 'id'>>
+  ) => void;
   deleteInvestmentMovement: (id: string, movementId: string) => void;
+  updateInvestmentDetails: (
+    id: string,
+    patch: {
+      ticker?: string;
+      sector?: string;
+      broker?: string;
+      cdiPercent?: number;
+      appliedDate?: string;
+      totalIn?: number;
+      totalYield?: number;
+      currentTotal?: number;
+    }
+  ) => void;
   applyCdiYieldUntilToday: (targetId: string | 'all', cdiAnnual: number) => number;
   importInvestmentsBatch: (assets: Omit<InvestmentAsset, 'id'>[]) => number;
   redeemInvestment: (id: string, redeemAmount: number, targetAccountId: string) => void;
@@ -721,6 +739,153 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     showToast(`${label} registrado e saldo final recalculado.`, Boolean(linkedTx));
   };
 
+  const updateInvestmentMovement = (
+    id: string,
+    movementId: string,
+    patch: Partial<Omit<InvestmentMovement, 'id'>>
+  ) => {
+    setData((prev) => ({
+      ...prev,
+      investments: (prev.investments ?? []).map((inv) => {
+        if (inv.id !== id) return inv;
+        const baseMovs = ensureBaselineMovements(inv);
+        const nextMovs = baseMovs.map((m) =>
+          m.id === movementId
+            ? {
+                ...m,
+                ...patch,
+                amount:
+                  patch.amount !== undefined
+                    ? Math.round(Math.max(0, patch.amount) * 100) / 100
+                    : m.amount,
+              }
+            : m
+        );
+        const calc = recalculateAssetFromMovements(inv.quantity, nextMovs);
+        return {
+          ...inv,
+          movements: nextMovs,
+          averagePrice: calc.averagePrice,
+          currentPrice: calc.currentPrice,
+          previousYield: calc.previousYield,
+        };
+      }),
+    }));
+    showToast('Lançamento atualizado e saldo recalculado.');
+  };
+
+  const updateInvestmentDetails = (
+    id: string,
+    patch: {
+      ticker?: string;
+      sector?: string;
+      broker?: string;
+      cdiPercent?: number;
+      appliedDate?: string;
+      totalIn?: number;
+      totalYield?: number;
+      currentTotal?: number;
+    }
+  ) => {
+    setData((prev) => ({
+      ...prev,
+      investments: (prev.investments ?? []).map((inv) => {
+        if (inv.id !== id) return inv;
+        const baseMovs = ensureBaselineMovements(inv);
+        let nextMovs = [...baseMovs];
+        const todayISO = new Date().toISOString().slice(0, 10);
+
+        // If user edited totalYield directly, reconcile movements so sum(rendimento) === patch.totalYield
+        if (patch.totalYield !== undefined) {
+          const currentYieldSum = nextMovs
+            .filter((m) => m.type === 'rendimento')
+            .reduce((s, m) => s + m.amount, 0);
+          const targetYield = Math.max(0, Math.round(patch.totalYield * 100) / 100);
+          const diff = Math.round((targetYield - currentYieldSum) * 100) / 100;
+          if (Math.abs(diff) >= 0.01) {
+            if (diff > 0) {
+              nextMovs.push({
+                id: generateId('imov'),
+                type: 'rendimento',
+                amount: diff,
+                date: todayISO,
+                note: 'Ajuste manual de rendimento',
+              });
+            } else {
+              // Replace rendimento entries with single reconciled entry if user reduced the total
+              nextMovs = nextMovs.filter((m) => m.type !== 'rendimento');
+              if (targetYield > 0) {
+                nextMovs.push({
+                  id: generateId('imov'),
+                  type: 'rendimento',
+                  amount: targetYield,
+                  date: todayISO,
+                  note: 'Rendimento ajustado manualmente',
+                });
+              }
+            }
+          }
+        }
+
+        // If user edited totalIn directly, reconcile aporte movements so sum(aporte) === patch.totalIn
+        if (patch.totalIn !== undefined) {
+          const currentInSum = nextMovs
+            .filter((m) => m.type === 'aporte')
+            .reduce((s, m) => s + m.amount, 0);
+          const targetIn = Math.max(0, Math.round(patch.totalIn * 100) / 100);
+          const diff = Math.round((targetIn - currentInSum) * 100) / 100;
+          if (Math.abs(diff) >= 0.01) {
+            if (diff > 0) {
+              nextMovs.push({
+                id: generateId('imov'),
+                type: 'aporte',
+                amount: diff,
+                date: todayISO,
+                note: 'Ajuste manual de entrada',
+              });
+            } else {
+              const firstAporteDate =
+                nextMovs.find((m) => m.type === 'aporte')?.date || inv.appliedDate || todayISO;
+              nextMovs = nextMovs.filter((m) => m.type !== 'aporte');
+              if (targetIn > 0) {
+                nextMovs.push({
+                  id: generateId('imov'),
+                  type: 'aporte',
+                  amount: targetIn,
+                  date: firstAporteDate,
+                  note: 'Entradas ajustadas manualmente',
+                });
+              }
+            }
+          }
+        }
+
+        const calc = recalculateAssetFromMovements(inv.quantity, nextMovs);
+        const qty = inv.quantity > 0 ? inv.quantity : 1;
+        const finalCurrentPrice =
+          patch.currentTotal !== undefined &&
+          patch.totalYield === undefined &&
+          patch.totalIn === undefined
+            ? Math.round((Math.max(0, patch.currentTotal) / qty) * 100) / 100
+            : calc.currentPrice;
+
+        return {
+          ...inv,
+          ticker: patch.ticker !== undefined ? patch.ticker.trim() || inv.ticker : inv.ticker,
+          sector: patch.sector !== undefined ? patch.sector.trim() || undefined : inv.sector,
+          broker: patch.broker !== undefined ? patch.broker.trim() || undefined : inv.broker,
+          cdiPercent: patch.cdiPercent !== undefined ? (patch.cdiPercent > 0 ? patch.cdiPercent : undefined) : inv.cdiPercent,
+          appliedDate: patch.appliedDate !== undefined ? patch.appliedDate || undefined : inv.appliedDate,
+          movements: nextMovs,
+          averagePrice: calc.averagePrice,
+          currentPrice: finalCurrentPrice,
+          previousYield: calc.previousYield,
+        };
+      }),
+    }));
+    showToast('Dados do investimento atualizados.');
+  };
+
   const deleteInvestmentMovement = (id: string, movementId: string) => {
     setData((prev) => ({
       ...prev,
@@ -1049,7 +1214,9 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         updateInvestmentPrice,
         addInvestmentYield,
         addInvestmentMovement,
+        updateInvestmentMovement,
         deleteInvestmentMovement,
+        updateInvestmentDetails,
         applyCdiYieldUntilToday,
         importInvestmentsBatch,
         redeemInvestment,

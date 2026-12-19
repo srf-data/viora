@@ -50,6 +50,7 @@ import {
   OptionTradesTab,
   StockTradesTab,
 } from '../components/TradingAndCostsTabs';
+import { InvestmentStatementTab } from '../components/InvestmentStatementTab';
 
 function formatShortVal(value: number, privacy = false): string {
   if (privacy) return '••';
@@ -62,6 +63,7 @@ function formatShortVal(value: number, privacy = false): string {
 
 type InvestmentTab =
   | 'consolidado'
+  | 'extrato'
   | AssetClass
   | 'trade_acoes'
   | 'trade_opcoes'
@@ -77,6 +79,7 @@ const CLASS_META: Record<AssetClass, { label: string; color: string; short: stri
 
 const TABS: Array<{ id: InvestmentTab; label: string }> = [
   { id: 'consolidado', label: 'Consolidado' },
+  { id: 'extrato', label: 'Extrato' },
   { id: 'renda_fixa', label: 'Renda Fixa / CDI' },
   { id: 'acoes', label: 'Ações / ETFs' },
   { id: 'fiis', label: 'FIIs / REITs' },
@@ -341,7 +344,7 @@ export const InvestmentsPage: React.FC = () => {
           </p>
         </div>
 
-        {(activeTab === 'consolidado' || isAssetClassTab(activeTab)) && (
+        {(activeTab === 'consolidado' || activeTab === 'extrato' || isAssetClassTab(activeTab)) && (
           <div className="flex flex-wrap items-center gap-2">
             <input
               ref={excelInputRef}
@@ -1151,6 +1154,9 @@ export const InvestmentsPage: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* TAB: EXTRATO DE INVESTIMENTOS (TOTAL EDITÁVEL + MENSAL) */}
+      {activeTab === 'extrato' && <InvestmentStatementTab />}
 
       {/* TABS: TRADING & COSTS */}
       {activeTab === 'trade_acoes' && <StockTradesTab />}
