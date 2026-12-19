@@ -520,7 +520,7 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
 
           {placePickerOpen && (
             <div
-              className="absolute right-0 mt-2 z-50 w-[300px] sm:w-[320px] p-3.5 rounded-2xl border space-y-3 animate-fade-up"
+              className="absolute left-0 mt-2 z-50 w-[min(320px,calc(100vw-3.5rem))] p-3.5 rounded-2xl border space-y-3 animate-fade-up"
               style={{
                 backgroundColor: 'var(--bg-card)',
                 borderColor: 'var(--border-strong)',
