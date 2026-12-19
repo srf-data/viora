@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowDownLeft,
   ArrowUpRight,
@@ -1349,9 +1350,9 @@ export const InvestmentsPage: React.FC = () => {
           setMovNote('');
         };
 
-        return (
+        return createPortal(
           <div
-            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
+            className="fixed inset-0 z-[9000] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
             onClick={() => setMovAssetId(null)}
           >
             <div
@@ -1642,7 +1643,8 @@ export const InvestmentsPage: React.FC = () => {
                 )}
               </div>
             </div>
-          </div>
+          </div>,
+          document.body
         );
       })()}
     </div>

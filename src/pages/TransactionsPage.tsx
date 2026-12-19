@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ArrowDown, ArrowUp, ArrowUpDown, Copy, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 import { useFinance } from '../store/financeStore';
 import { VioraDatePicker } from '../components/ui/VioraDatePicker';
@@ -518,12 +519,13 @@ export const TransactionsPage: React.FC<TransactionsPageProps> = ({ onOpenQuickE
         )}
       </div>
 
-      {/* Edit Transaction Modal */}
-      {editingTx && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
-          onClick={() => setEditingTx(null)}
-        >
+      {/* Edit Transaction Modal (rendered in Portal so viewport centering works regardless of scroll/transforms) */}
+      {editingTx &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[9000] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
+            onClick={() => setEditingTx(null)}
+          >
           <form
             onSubmit={handleSaveEdit}
             className="w-full max-w-lg max-h-[90vh] overflow-y-auto viora-card p-5 sm:p-6 space-y-4 animate-fade-up"
@@ -739,8 +741,9 @@ export const TransactionsPage: React.FC<TransactionsPageProps> = ({ onOpenQuickE
               </button>
             </div>
           </form>
-        </div>
-      )}
+        </div>,
+          document.body
+        )}
     </div>
   );
 };

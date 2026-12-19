@@ -89,7 +89,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
   } = useFinance();
 
   const { getAccessToken } = useAuth();
-  const [period, setPeriod] = useState<'this_month' | 'last_3_months' | 'this_year'>('this_month');
+  const [period, setPeriod] = useState<'this_month' | 'last_3_months' | 'next_3_months' | 'this_year'>('this_month');
   const [filterAccountId, setFilterAccountId] = useState<string>('all');
   const [filterCategoryId, setFilterCategoryId] = useState<string>('all');
   const [chartTab, setChartTab] = useState<'cashflow' | 'budget'>('cashflow');
@@ -141,17 +141,28 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
 
   // Filter transactions by period, account, card, category (excluding transfers/invoice payments from income/expense)
   const filteredTransactions = useMemo(() => {
+    const toYM = (y: number, mZeroIdx: number) => {
+      const d = new Date(y, mZeroIdx, 1);
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    };
+    const last3StartYM = toYM(now.getFullYear(), now.getMonth() - 2);
+    const next3StartYM = toYM(now.getFullYear(), now.getMonth() + 1);
+    const next3EndYM = toYM(now.getFullYear(), now.getMonth() + 3);
+
     return transactions.filter((tx) => {
       if (selectedCardId && tx.cardId !== selectedCardId) return false;
       if (filterAccountId !== 'all' && tx.accountId !== filterAccountId) return false;
       if (filterCategoryId !== 'all' && tx.categoryId !== filterCategoryId) return false;
 
+      const txYM = tx.date.slice(0, 7);
       if (period === 'this_month') {
-        return tx.date.startsWith(currentYM);
+        return txYM === currentYM;
       }
       if (period === 'last_3_months') {
-        const cutoff = new Date(now.getFullYear(), now.getMonth() - 2, 1);
-        return new Date(tx.date) >= cutoff;
+        return txYM >= last3StartYM && txYM <= currentYM;
+      }
+      if (period === 'next_3_months') {
+        return txYM >= next3StartYM && txYM <= next3EndYM;
       }
       return tx.date.startsWith(String(now.getFullYear()));
     });
@@ -182,11 +193,13 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
     return { income, passiveIncome, expense, savings, savingsRate, independencePct, totalBudget };
   }, [filteredTransactions, categories]);
 
-  // Monthly cashflow chart (respects card, account, and category filters)
+  // Monthly cashflow chart (respects card, account, category, and future period filter)
   const cashflowData = useMemo(() => {
     const result = [];
-    for (let i = 5; i >= 0; i--) {
-      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    const offsets =
+      period === 'next_3_months' ? [0, 1, 2, 3, 4, 5] : [-5, -4, -3, -2, -1, 0];
+    for (const offset of offsets) {
+      const d = new Date(now.getFullYear(), now.getMonth() + offset, 1);
       const ym = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
       let inc = 0;
       let exp = 0;
@@ -206,7 +219,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
       });
     }
     return result;
-  }, [transactions, selectedCardId, filterAccountId, filterCategoryId]);
+  }, [transactions, selectedCardId, filterAccountId, filterCategoryId, period]);
 
   // Clean, round Y-axis ticks for Cashflow (always includes 0 and never wraps labels)
   const cashflowYAxis = useMemo(() => {
@@ -559,10 +572,11 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
           <VioraSelect
             value={period}
             onChange={(v) => setPeriod(v as typeof period)}
-            className="min-w-[132px]"
+            className="min-w-[148px]"
             options={[
               { value: 'this_month', label: 'Este mês' },
               { value: 'last_3_months', label: 'Últimos 3 meses' },
+              { value: 'next_3_months', label: 'Próximos 3 meses' },
               { value: 'this_year', label: 'Este ano' },
             ]}
           />
@@ -961,7 +975,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
                 </h3>
                 <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
                   {chartTab === 'cashflow'
-                    ? 'Receitas e despesas dos últimos 6 meses'
+                    ? period === 'next_3_months'
+                      ? 'Projeção de receitas e despesas dos próximos meses'
+                      : 'Receitas e despesas dos últimos 6 meses'
                     : 'Comparação com o limite mensal configurado'}
                 </p>
               </div>
