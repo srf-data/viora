@@ -1017,7 +1017,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
                     data={cashflowData}
                     stackOffset="sign"
                     barGap={4}
-                    margin={{ top: 20, right: 10, left: 4, bottom: 20 }}
+                    margin={{ top: 20, right: 8, left: -16, bottom: 20 }}
                   >
                     <CartesianGrid strokeDasharray="3 3" stroke="var(--border-subtle)" vertical={false} />
                     <XAxis
@@ -1031,7 +1031,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
                       tick={{ fill: 'var(--text-muted)', fontSize: 10 }}
                       axisLine={false}
                       tickLine={false}
-                      width={72}
+                      width={64}
                       domain={cashflowYAxis.domain}
                       ticks={cashflowYAxis.ticks}
                       tickFormatter={(v: number) => {
