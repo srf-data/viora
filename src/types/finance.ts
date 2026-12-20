@@ -47,7 +47,8 @@ export interface Category {
   type: 'income' | 'expense';
   color: string;
   icon: string;
-  monthlyBudget?: number;
+  monthlyBudget?: number; // legado (mês atual)
+  monthlyBudgets?: Record<string, number>; // previsto por mês "YYYY-MM" (reseta ao virar o mês)
   subcategories: string[];
 }
 

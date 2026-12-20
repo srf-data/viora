@@ -95,3 +95,22 @@ export const MONTH_LABELS_PT = [
   'Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun',
   'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez',
 ];
+
+/**
+ * Retorna o valor Previsto de uma categoria para um mês específico ("YYYY-MM").
+ * Meses futuros/novos começam automaticamente em 0 a menos que o usuário tenha pré-definido
+ * um valor para aquele mês em `monthlyBudgets[yearMonth]`.
+ */
+export function getCategoryBudgetForMonth(
+  cat: { monthlyBudget?: number; monthlyBudgets?: Record<string, number> },
+  yearMonth: string
+): number {
+  if (cat.monthlyBudgets && Object.prototype.hasOwnProperty.call(cat.monthlyBudgets, yearMonth)) {
+    return Math.max(0, cat.monthlyBudgets[yearMonth] ?? 0);
+  }
+  const currentYM = new Date().toISOString().slice(0, 7);
+  if (yearMonth === currentYM && !cat.monthlyBudgets && (cat.monthlyBudget ?? 0) > 0) {
+    return cat.monthlyBudget ?? 0;
+  }
+  return 0;
+}

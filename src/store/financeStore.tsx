@@ -108,7 +108,7 @@ interface FinanceContextValue {
   deleteCard: (id: string) => void;
 
   addCategory: (cat: Omit<Category, 'id'>) => void;
-  updateCategoryBudget: (categoryId: string, monthlyBudget: number) => void;
+  updateCategoryBudget: (categoryId: string, monthlyBudget: number, yearMonth?: string) => void;
   addGoal: (goal: Omit<FinancialGoal, 'id'>) => void;
   updateGoal: (goal: FinancialGoal) => void;
   deleteGoal: (id: string) => void;
@@ -308,16 +308,53 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     const key = storageKeyForUser(user.id);
 
+    const normalizeCategoriesAndTransactions = (
+      rawCats: Category[] | undefined,
+      rawTxs: Transaction[] | undefined
+    ) => {
+      const categories = (rawCats?.length ? rawCats : DEFAULT_CATEGORIES).map((c) => {
+        if (c.id === 'cat_rec_ativa') {
+          return {
+            ...c,
+            subcategories: c.subcategories.filter((s) => s !== 'Resgate de Investimentos'),
+          };
+        }
+        if (c.id === 'cat_rec_passiva') {
+          const hasResgate = c.subcategories.includes('Resgate de Investimentos');
+          return hasResgate
+            ? c
+            : { ...c, subcategories: [...c.subcategories, 'Resgate de Investimentos'] };
+        }
+        return c;
+      });
+
+      const transactions = (rawTxs ?? []).map((t) => {
+        if (t.type === 'income' && t.categoryId === 'cat_rec_ativa') {
+          const text = `${t.description} ${t.subcategory ?? ''}`
+            .toLowerCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '');
+          if (text.includes('resgate') || text.includes('rendimento') || text.includes('dividendo')) {
+            return { ...t, categoryId: 'cat_rec_passiva' };
+          }
+        }
+        return t;
+      });
+
+      return { categories, transactions };
+    };
+
     const hydrateLocal = () => {
       try {
         const raw = localStorage.getItem(key);
         if (raw) {
           const parsed = JSON.parse(raw) as PersistedUserData;
+          const norm = normalizeCategoriesAndTransactions(parsed.categories, parsed.transactions);
           setData({
             accounts: parsed.accounts ?? [],
             cards: parsed.cards ?? [],
-            categories: parsed.categories?.length ? parsed.categories : DEFAULT_CATEGORIES,
-            transactions: parsed.transactions ?? [],
+            categories: norm.categories,
+            transactions: norm.transactions,
             goals: parsed.goals ?? [],
             savingsTargetPct: parsed.savingsTargetPct,
             monthlyBudgetOverride: parsed.monthlyBudgetOverride,
@@ -352,11 +389,12 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
           if (cancelled) return;
           if (row?.data && typeof row.data === 'object' && Object.keys(row.data).length > 0) {
             const parsed = row.data as PersistedUserData;
+            const norm = normalizeCategoriesAndTransactions(parsed.categories, parsed.transactions);
             setData({
               accounts: parsed.accounts ?? [],
               cards: parsed.cards ?? [],
-              categories: parsed.categories?.length ? parsed.categories : DEFAULT_CATEGORIES,
-              transactions: parsed.transactions ?? [],
+              categories: norm.categories,
+              transactions: norm.transactions,
               goals: parsed.goals ?? [],
               savingsTargetPct: parsed.savingsTargetPct,
               monthlyBudgetOverride: parsed.monthlyBudgetOverride,
@@ -675,12 +713,27 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     showToast(`Categoria "${cat.name}" criada.`);
   };
 
-  const updateCategoryBudget = (categoryId: string, monthlyBudget: number) => {
+  const updateCategoryBudget = (categoryId: string, monthlyBudget: number, yearMonth?: string) => {
+    const clean = Math.max(0, Math.round(monthlyBudget * 100) / 100);
+    const currentYM = new Date().toISOString().slice(0, 7);
+    const targetYM = yearMonth || currentYM;
+
     setData((prev) => ({
       ...prev,
-      categories: prev.categories.map((c) =>
-        c.id === categoryId ? { ...c, monthlyBudget: Math.max(0, monthlyBudget) } : c
-      ),
+      categories: prev.categories.map((c) => {
+        if (c.id !== categoryId) return c;
+        const baseMap: Record<string, number> = c.monthlyBudgets
+          ? { ...c.monthlyBudgets }
+          : (c.monthlyBudget ?? 0) > 0 && targetYM !== currentYM
+          ? { [currentYM]: c.monthlyBudget ?? 0 }
+          : {};
+        baseMap[targetYM] = clean;
+        return {
+          ...c,
+          monthlyBudgets: baseMap,
+          monthlyBudget: targetYM === currentYM ? clean : c.monthlyBudget,
+        };
+      }),
     }));
   };
 
@@ -842,7 +895,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         description: `Resgate — ${asset.ticker}`,
         amount: cleanAmount,
         type: 'income',
-        categoryId: 'cat_rec_ativa',
+        categoryId: 'cat_rec_passiva',
         subcategory: 'Resgate de Investimentos',
         date: movement.date,
         status: 'completed',
@@ -1409,7 +1462,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       description: `Resgate — ${asset.ticker}`,
       amount: Math.round(actualRedeem * 100) / 100,
       type: 'income',
-      categoryId: 'cat_rec_ativa',
+      categoryId: 'cat_rec_passiva',
       subcategory: 'Resgate de Investimentos',
       date: new Date().toISOString().slice(0, 10),
       status: 'completed',

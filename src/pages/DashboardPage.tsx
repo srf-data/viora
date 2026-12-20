@@ -43,6 +43,7 @@ import {
   computeCardDueDateISO,
   formatBRL,
   formatCompactBRL,
+  getCategoryBudgetForMonth,
   formatShortDateBR,
   MONTH_LABELS_PT,
 } from '../utils/formatters';
@@ -260,17 +261,35 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
     return { domain: [yMin, yMax] as [number, number], ticks };
   }, [cashflowData]);
 
-  // Previsto x Realizado by expense categories (Realizado = despesas PAGAS; respects category filter)
+  // Previsto x Realizado by expense categories (Realizado = despesas PAGAS; respects per-month budgets & category filter)
   const budgetComparisonData = useMemo(() => {
+    const now = new Date();
+    const ymForOffset = (offset: number) => {
+      const d = new Date(now.getFullYear(), now.getMonth() + offset, 1);
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    };
+    const activeYMs =
+      period === 'this_month'
+        ? [ymForOffset(0)]
+        : period === 'last_3_months'
+        ? [ymForOffset(-2), ymForOffset(-1), ymForOffset(0)]
+        : period === 'next_3_months'
+        ? [ymForOffset(1), ymForOffset(2), ymForOffset(3)]
+        : Array.from({ length: 12 }, (_, i) => `${now.getFullYear()}-${String(i + 1).padStart(2, '0')}`);
+
     const expenseCats = categories.filter((c) => c.type === 'expense');
     const allRows = expenseCats.map((cat) => {
       const realized = filteredTransactions
         .filter((t) => t.type === 'expense' && t.status === 'completed' && t.categoryId === cat.id)
         .reduce((s, t) => s + t.amount, 0);
+      const plannedForPeriod = activeYMs.reduce(
+        (sum, ym) => sum + getCategoryBudgetForMonth(cat, ym),
+        0
+      );
       return {
         id: cat.id,
         name: cat.name.length > 12 ? cat.name.slice(0, 12) + '…' : cat.name,
-        Previsto: Math.round((cat.monthlyBudget ?? 0) * 100) / 100,
+        Previsto: Math.round(plannedForPeriod * 100) / 100,
         Realizado: Math.round(realized * 100) / 100,
       };
     });
@@ -283,7 +302,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
       .filter((r) => r.Previsto > 0 || r.Realizado > 0)
       .sort((a, b) => Math.max(b.Previsto, b.Realizado) - Math.max(a.Previsto, a.Realizado))
       .slice(0, 6);
-  }, [categories, filteredTransactions, filterCategoryId]);
+  }, [categories, filteredTransactions, filterCategoryId, period]);
 
   // Category Donut data
   const categoryBreakdown = useMemo(() => {

@@ -269,6 +269,15 @@ function parsePersonalControlWorkbook(
     }
 
     // Extract REALIZADO values for each month
+    const isPassiveIncomeLabel =
+      section !== 'expense' &&
+      (section === 'income_passive' ||
+        labelKey.includes('resgate') ||
+        labelKey.includes('rendimento') ||
+        labelKey.includes('dividendo') ||
+        labelKey.includes('jcp') ||
+        labelKey.includes('aluguel'));
+
     for (const { col, month } of currentMonthCols) {
       const val = parseNumericValue(row[col]);
       if (val <= 0) continue;
@@ -281,7 +290,7 @@ function parsePersonalControlWorkbook(
         categoryId:
           section === 'expense'
             ? currentExpenseCatId
-            : section === 'income_passive'
+            : isPassiveIncomeLabel
             ? 'cat_rec_passiva'
             : 'cat_rec_ativa',
         subcategory: labelRaw,

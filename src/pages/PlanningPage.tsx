@@ -31,7 +31,13 @@ import { useFinance } from '../store/financeStore';
 import { VioraSelect } from '../components/ui/VioraSelect';
 import { VioraDatePicker } from '../components/ui/VioraDatePicker';
 import { Transaction } from '../types/finance';
-import { formatBRL, formatCompactBRL, formatShortDateBR, MONTH_LABELS_PT } from '../utils/formatters';
+import {
+  formatBRL,
+  formatCompactBRL,
+  formatShortDateBR,
+  getCategoryBudgetForMonth,
+  MONTH_LABELS_PT,
+} from '../utils/formatters';
 
 function parseBRLInput(raw: string): number {
   const c = raw.replace(/[R$\s]/g, '').trim();
@@ -55,6 +61,7 @@ export const PlanningPage: React.FC = () => {
     toggleTransactionStatus,
     savingsTargetPct,
     setSavingsTargetPct,
+    monthlyBudgetOverride,
   } = useFinance();
 
   const now = new Date();
@@ -74,6 +81,8 @@ export const PlanningPage: React.FC = () => {
   const [plannedCategoryId, setPlannedCategoryId] = useState('');
   const [plannedDate, setPlannedDate] = useState('');
   const [plannedAddToCategoryBudget, setPlannedAddToCategoryBudget] = useState(true);
+  const [plannedRecurring, setPlannedRecurring] = useState(false);
+  const [plannedRecurMonths, setPlannedRecurMonths] = useState(12);
 
   // Inline "Realizar / Pagar" confirmation for a pending/planned item (allows same or different realized value)
   const [realizingTxId, setRealizingTxId] = useState<string | null>(null);
@@ -109,7 +118,9 @@ export const PlanningPage: React.FC = () => {
     setPlannedDesc('');
     setPlannedAmountInput('');
     setPlannedDate(`${selectedYM}-${defaultDay}`);
-    setPlannedAddToCategoryBudget((targetCat?.monthlyBudget ?? 0) === 0);
+    setPlannedAddToCategoryBudget(targetCat ? getCategoryBudgetForMonth(targetCat, selectedYM) === 0 : true);
+    setPlannedRecurring(false);
+    setPlannedRecurMonths(12);
     setShowPlannedModal(true);
   };
 
@@ -119,23 +130,43 @@ export const PlanningPage: React.FC = () => {
     if (!plannedDesc.trim() || amount <= 0 || !plannedCategoryId) return;
 
     const cat = expenseCategories.find((c) => c.id === plannedCategoryId);
-    addTransaction({
-      description: plannedDesc.trim(),
-      amount: Math.round(amount * 100) / 100,
-      plannedAmount: Math.round(amount * 100) / 100,
-      type: 'expense',
-      categoryId: plannedCategoryId,
-      subcategory: cat?.subcategories[0],
-      date: plannedDate || `${selectedYM}-15`,
-      status: 'pending',
-      paymentMethod: 'pix',
-      accountId: accounts[0]?.id,
-      tags: ['previsto'],
-      notes: 'Gasto previsto criado no Planejamento',
-    });
+    const baseDate = plannedDate || `${selectedYM}-15`;
+    const [baseY, baseM, baseD] = baseDate.split('-').map(Number);
+    const totalMonths = plannedRecurring ? Math.max(2, Math.min(24, plannedRecurMonths)) : 1;
+    const cleanAmt = Math.round(amount * 100) / 100;
 
-    if (plannedAddToCategoryBudget && cat) {
-      updateCategoryBudget(cat.id, Math.round(((cat.monthlyBudget ?? 0) + amount) * 100) / 100);
+    for (let i = 0; i < totalMonths; i++) {
+      const targetDateObj = new Date(baseY, baseM - 1 + i, 1);
+      const ty = targetDateObj.getFullYear();
+      const tm = targetDateObj.getMonth() + 1;
+      const maxDay = new Date(ty, tm, 0).getDate();
+      const safeDay = Math.min(Math.max(1, baseD || 15), maxDay);
+      const isoDate = `${ty}-${String(tm).padStart(2, '0')}-${String(safeDay).padStart(2, '0')}`;
+      const targetYM = isoDate.slice(0, 7);
+
+      addTransaction({
+        description: plannedDesc.trim(),
+        amount: cleanAmt,
+        plannedAmount: cleanAmt,
+        type: 'expense',
+        categoryId: plannedCategoryId,
+        subcategory: cat?.subcategories[0],
+        date: isoDate,
+        status: 'pending',
+        paymentMethod: 'pix',
+        accountId: accounts[0]?.id,
+        tags: plannedRecurring ? ['previsto', 'recorrente'] : ['previsto'],
+        isRecurring: plannedRecurring,
+        recurrenceInterval: plannedRecurring ? 'monthly' : undefined,
+        notes: plannedRecurring
+          ? 'Gasto previsto recorrente mensal (Planejamento)'
+          : 'Gasto previsto criado no Planejamento',
+      });
+
+      if (plannedAddToCategoryBudget && cat) {
+        const currentMonthBudget = getCategoryBudgetForMonth(cat, targetYM);
+        updateCategoryBudget(cat.id, Math.round((currentMonthBudget + cleanAmt) * 100) / 100, targetYM);
+      }
     }
 
     setExpandedCatId(plannedCategoryId);
@@ -169,14 +200,31 @@ export const PlanningPage: React.FC = () => {
   const monthlySummary = useMemo(() => {
     let activeIncome = 0;
     let passiveIncome = 0;
+    let salaryIncome = 0;
     let totalPaidExpense = 0;
     let totalPendingExpense = 0;
 
     for (const tx of transactions) {
       if (!tx.date.startsWith(selectedYM)) continue;
       if (tx.type === 'income') {
-        if (tx.categoryId === 'cat_rec_passiva') passiveIncome += tx.amount;
-        else activeIncome += tx.amount;
+        const textNorm = `${tx.description} ${tx.subcategory ?? ''}`
+          .toLowerCase()
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '');
+        const isPassive =
+          tx.categoryId === 'cat_rec_passiva' ||
+          textNorm.includes('resgate') ||
+          textNorm.includes('rendimento') ||
+          textNorm.includes('dividendo');
+
+        if (isPassive) {
+          passiveIncome += tx.amount;
+        } else {
+          activeIncome += tx.amount;
+          if (textNorm.includes('salario')) {
+            salaryIncome += tx.amount;
+          }
+        }
       } else if (tx.type === 'expense') {
         if (tx.status === 'completed') totalPaidExpense += tx.amount;
         else totalPendingExpense += tx.amount;
@@ -186,16 +234,38 @@ export const PlanningPage: React.FC = () => {
     const totalExpense = totalPaidExpense + totalPendingExpense;
     const totalIncome = activeIncome + passiveIncome;
     const saved = totalIncome - totalPaidExpense;
-    const committedPct = totalIncome > 0 ? (totalExpense / totalIncome) * 100 : 0;
+
+    // Renda comprometida considera o Salário do mês (ou orçamento mensal / receita ativa como fallback)
+    const committedBase =
+      salaryIncome > 0
+        ? salaryIncome
+        : monthlyBudgetOverride && monthlyBudgetOverride > 0
+        ? monthlyBudgetOverride
+        : activeIncome > 0
+        ? activeIncome
+        : totalIncome;
+    const committedBaseLabel =
+      salaryIncome > 0
+        ? 'Salário'
+        : monthlyBudgetOverride && monthlyBudgetOverride > 0
+        ? 'Orçamento'
+        : activeIncome > 0
+        ? 'Receita ativa'
+        : 'Receitas';
+
+    const committedPct = committedBase > 0 ? (totalExpense / committedBase) * 100 : 0;
     const savedPct = totalIncome > 0 ? (saved / totalIncome) * 100 : 0;
     const independencePct = totalExpense > 0 ? (passiveIncome / totalExpense) * 100 : 0;
-    const benchmark30 = totalIncome * 0.3;
-    const benchmark50 = totalIncome * 0.5;
-    const customTargetVal = totalIncome * (savingsTargetPct / 100);
+    const benchmark30 = committedBase * 0.3;
+    const benchmark50 = committedBase * 0.5;
+    const customTargetVal = committedBase * (savingsTargetPct / 100);
 
     return {
       activeIncome,
       passiveIncome,
+      salaryIncome,
+      committedBase,
+      committedBaseLabel,
       totalIncome,
       totalPaidExpense,
       totalPendingExpense,
@@ -208,7 +278,7 @@ export const PlanningPage: React.FC = () => {
       benchmark50,
       customTargetVal,
     };
-  }, [transactions, selectedYM, savingsTargetPct]);
+  }, [transactions, selectedYM, savingsTargetPct, monthlyBudgetOverride]);
 
   // Per-category monthly breakdown:
   // Realizado = despesas PAGAS (status === 'completed')
@@ -225,7 +295,7 @@ export const PlanningPage: React.FC = () => {
       const realized = paidTxs.reduce((s, t) => s + t.amount, 0);
       const pendingTotal = pendingTxs.reduce((s, t) => s + t.amount, 0);
       const itemsPlannedSum = catTxs.reduce((s, t) => s + (t.plannedAmount ?? t.amount), 0);
-      const budget = cat.monthlyBudget ?? 0;
+      const budget = getCategoryBudgetForMonth(cat, selectedYM);
 
       const pctPaid = budget > 0 ? (realized / budget) * 100 : realized > 0 ? 100 : 0;
       const pctPending = budget > 0 ? (pendingTotal / budget) * 100 : 0;
@@ -389,6 +459,9 @@ export const PlanningPage: React.FC = () => {
                     : 'var(--income)',
               }}
             />
+          </div>
+          <div className="text-[10.5px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+            Base: {monthlySummary.committedBaseLabel} ({formatCompactBRL(monthlySummary.committedBase, privacyMode)})
           </div>
         </div>
 
@@ -594,7 +667,7 @@ export const PlanningPage: React.FC = () => {
                                 onChange={(e) => setBudgetInput(e.target.value)}
                                 onKeyDown={(e) => {
                                   if (e.key === 'Enter') {
-                                    updateCategoryBudget(category.id, Math.max(0, parseBRLInput(budgetInput)));
+                                    updateCategoryBudget(category.id, Math.max(0, parseBRLInput(budgetInput)), selectedYM);
                                     setEditingBudgetCatId(null);
                                   } else if (e.key === 'Escape') {
                                     setEditingBudgetCatId(null);
@@ -606,7 +679,7 @@ export const PlanningPage: React.FC = () => {
                               <button
                                 type="button"
                                 onClick={() => {
-                                  updateCategoryBudget(category.id, Math.max(0, parseBRLInput(budgetInput)));
+                                  updateCategoryBudget(category.id, Math.max(0, parseBRLInput(budgetInput)), selectedYM);
                                   setEditingBudgetCatId(null);
                                 }}
                                 className="p-1 rounded-lg text-white cursor-pointer"
@@ -717,7 +790,11 @@ export const PlanningPage: React.FC = () => {
                               <button
                                 type="button"
                                 onClick={() =>
-                                  updateCategoryBudget(category.id, Math.round(itemsPlannedSum * 100) / 100)
+                                  updateCategoryBudget(
+                                    category.id,
+                                    Math.round(itemsPlannedSum * 100) / 100,
+                                    selectedYM
+                                  )
                                 }
                                 className="px-2.5 py-1 rounded-lg text-[11px] font-medium border cursor-pointer hover:bg-[var(--bg-muted)] transition-colors"
                                 style={{
@@ -1165,6 +1242,41 @@ export const PlanningPage: React.FC = () => {
                 </div>
 
                 <label className="flex items-center gap-2 text-[11px] cursor-pointer select-none pt-1">
+                  <input
+                    type="checkbox"
+                    checked={plannedRecurring}
+                    onChange={(e) => setPlannedRecurring(e.target.checked)}
+                    className="accent-violet-500 rounded cursor-pointer"
+                  />
+                  <span style={{ color: 'var(--text-secondary)' }}>
+                    <strong>Recorrente mensal</strong> (entra como Pendente em Movimentações todo mês)
+                  </span>
+                </label>
+
+                {plannedRecurring && (
+                  <div
+                    className="flex items-center justify-between gap-3 px-3 py-2 rounded-xl border"
+                    style={{ backgroundColor: 'var(--bg-muted)', borderColor: 'var(--border-subtle)' }}
+                  >
+                    <span className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                      Repetir pelos próximos:
+                    </span>
+                    <VioraSelect
+                      value={String(plannedRecurMonths)}
+                      onChange={(v) => setPlannedRecurMonths(Number(v))}
+                      className="min-w-[115px]"
+                      align="right"
+                      options={[
+                        { value: '3', label: '3 meses' },
+                        { value: '6', label: '6 meses' },
+                        { value: '12', label: '12 meses' },
+                        { value: '24', label: '24 meses' },
+                      ]}
+                    />
+                  </div>
+                )}
+
+                <label className="flex items-center gap-2 text-[11px] cursor-pointer select-none pt-0.5">
                   <input
                     type="checkbox"
                     checked={plannedAddToCategoryBudget}
