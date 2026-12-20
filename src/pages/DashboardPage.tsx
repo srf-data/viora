@@ -507,16 +507,30 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
 
   const displayedInsights = aiInsights ?? insights;
 
+  const totalCardsInvoice = useMemo(
+    () => cards.reduce((s, c) => s + getCardCurrentInvoice(c.id), 0),
+    [cards, transactions]
+  );
+  const totalCardsLimit = useMemo(
+    () => cards.reduce((s, c) => s + c.limit, 0),
+    [cards]
+  );
+  const totalCardsAvailable = Math.max(0, totalCardsLimit - totalCardsInvoice);
+
   const cardDisplayAmount = selectedCard
     ? getCardCurrentInvoice(selectedCard.id)
     : selectedAccount
     ? getAccountBalance(selectedAccount.id)
+    : cards.length > 0
+    ? totalCardsInvoice
     : totalAvailableBalance;
 
   const cardDisplayLabel = selectedCard
     ? 'Fatura Atual'
     : selectedAccount
     ? 'Saldo da Conta'
+    : cards.length > 0
+    ? 'Fatura Consolidada'
     : 'Saldo Disponível';
 
   const cardSubtitle = selectedCard
@@ -526,7 +540,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
       )}`
     : selectedAccount
     ? `${visibleCards.length} cartão(ões) vinculado(s)`
-    : `${accounts.length} conta(s) • ${cards.length} cartão(ões)`;
+    : cards.length > 0
+    ? `Limite disponível: ${formatBRL(totalCardsAvailable, privacyMode)} • ${cards.length} cartão(ões)`
+    : `${accounts.length} conta(s) • 0 cartões`;
 
   // When an account is filtered without a specific card, show a virtual card styled with that account's bank
   const visualCardObj = useMemo(() => {
