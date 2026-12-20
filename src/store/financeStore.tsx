@@ -89,6 +89,14 @@ interface FinanceContextValue {
   deleteTransaction: (id: string) => void;
   duplicateTransaction: (id: string) => void;
   toggleTransactionStatus: (id: string) => void;
+  payCardInvoice: (params: {
+    cardId: string;
+    cardName: string;
+    dueDate: string;
+    amount: number;
+    linkedAccountId?: string;
+    txIds: string[];
+  }) => void;
 
   addAccount: (acc: Omit<BankAccount, 'id'>) => void;
   deleteAccount: (id: string) => void;
@@ -423,6 +431,8 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
   ) => {
     const now = new Date().toISOString();
     const totalInstallments = Math.max(1, Math.min(48, installmentsCount));
+    const isCreditExpense = txInput.type === 'expense' && txInput.paymentMethod === 'credit';
+    const initialStatus = isCreditExpense ? 'pending' : txInput.status;
     const newTxs: Transaction[] = [];
 
     if (totalInstallments > 1) {
@@ -435,7 +445,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
           description: `${txInput.description} (${i + 1}/${totalInstallments})`,
           amount: installmentAmount,
           date: addMonthsISO(txInput.date, i),
-          status: i === 0 ? txInput.status : 'pending',
+          status: i === 0 ? initialStatus : 'pending',
           installment: { current: i + 1, total: totalInstallments, groupId },
           createdAt: now,
         });
@@ -443,6 +453,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     } else {
       newTxs.push({
         ...txInput,
+        status: initialStatus,
         id: generateId('tx'),
         createdAt: now,
       });
@@ -532,6 +543,48 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         t.id === id ? { ...t, status: t.status === 'completed' ? 'pending' : 'completed' } : t
       ),
     }));
+  };
+
+  const payCardInvoice = (params: {
+    cardId: string;
+    cardName: string;
+    dueDate: string;
+    amount: number;
+    linkedAccountId?: string;
+    txIds: string[];
+  }) => {
+    const idSet = new Set(params.txIds);
+    const paymentTx: Transaction = {
+      id: generateId('tx'),
+      description: `Pagamento Fatura ${params.cardName}`,
+      amount: Math.round(Math.max(0, params.amount) * 100) / 100,
+      type: 'invoice_payment',
+      categoryId: 'cat_outros',
+      date: new Date().toISOString().slice(0, 10),
+      status: 'completed',
+      paymentMethod: 'transfer',
+      accountId: params.linkedAccountId || data.accounts[0]?.id,
+      cardId: params.cardId,
+      tags: ['fatura'],
+      notes: `Fatura com vencimento em ${params.dueDate}`,
+      createdAt: new Date().toISOString(),
+    };
+
+    setData((prev) => {
+      pushUndo(prev.transactions);
+      const updated = prev.transactions.map((t) =>
+        idSet.has(t.id) ? { ...t, status: 'completed' as const } : t
+      );
+      return {
+        ...prev,
+        transactions: [paymentTx, ...updated],
+      };
+    });
+
+    showToast(
+      `Fatura ${params.cardName} paga e ${params.txIds.length} lançamento(s) marcado(s) como Pago.`,
+      true
+    );
   };
 
   const undoLastAction = () => {
@@ -1469,9 +1522,9 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       ? computeCardDueDateISO(todayISO, card.closingDay, card.dueDay).slice(0, 7)
       : todayYM;
 
-    const gross = data.transactions
+    const pendingTotal = data.transactions
       .filter((t) => {
-        if (t.cardId !== cardId || t.type !== 'expense') return false;
+        if (t.cardId !== cardId || t.type !== 'expense' || t.status !== 'pending') return false;
         if (!(t.paymentMethod === 'credit' || isCreditCard)) return false;
         const txDueYM = card
           ? computeCardDueDateISO(t.date, card.closingDay, card.dueDay).slice(0, 7)
@@ -1480,17 +1533,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       })
       .reduce((sum, t) => sum + t.amount, 0);
 
-    const paid = data.transactions
-      .filter(
-        (t) =>
-          t.cardId === cardId &&
-          t.type === 'invoice_payment' &&
-          t.status === 'completed' &&
-          (t.date.slice(0, 7) === currentDueYM || t.date.slice(0, 7) === todayYM)
-      )
-      .reduce((sum, t) => sum + t.amount, 0);
-
-    return Math.max(0, Math.round((gross - paid) * 100) / 100);
+    return Math.max(0, Math.round(pendingTotal * 100) / 100);
   };
 
   const getCardNextInvoices = (cardId: string) => {
@@ -1508,9 +1551,9 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const target = new Date(baseY, baseM - 1 + i, 1);
       const targetYM = `${target.getFullYear()}-${String(target.getMonth() + 1).padStart(2, '0')}`;
 
-      const gross = data.transactions
+      const pendingTotal = data.transactions
         .filter((t) => {
-          if (t.cardId !== cardId || t.type !== 'expense') return false;
+          if (t.cardId !== cardId || t.type !== 'expense' || t.status !== 'pending') return false;
           if (!(t.paymentMethod === 'credit' || isCreditCard)) return false;
           const txDueYM = card
             ? computeCardDueDateISO(t.date, card.closingDay, card.dueDay).slice(0, 7)
@@ -1519,19 +1562,9 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         })
         .reduce((sum, t) => sum + t.amount, 0);
 
-      const paid = data.transactions
-        .filter(
-          (t) =>
-            t.cardId === cardId &&
-            t.type === 'invoice_payment' &&
-            t.status === 'completed' &&
-            t.date.slice(0, 7) === targetYM
-        )
-        .reduce((sum, t) => sum + t.amount, 0);
-
       list.push({
         monthLabel: `${monthsPt[target.getMonth()]}/${String(target.getFullYear()).slice(-2)}`,
-        amount: Math.max(0, Math.round((gross - paid) * 100) / 100),
+        amount: Math.max(0, Math.round(pendingTotal * 100) / 100),
       });
     }
     return list;
@@ -1575,6 +1608,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         deleteTransaction,
         duplicateTransaction,
         toggleTransactionStatus,
+        payCardInvoice,
         addAccount,
         deleteAccount,
         reconcileAccountBalance,

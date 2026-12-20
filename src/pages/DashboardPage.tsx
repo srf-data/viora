@@ -81,7 +81,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
     getAccountBalance,
     reconcileAccountBalance,
     getCardCurrentInvoice,
-    addTransaction,
+    payCardInvoice,
     toggleTransactionStatus,
     duplicateTransaction,
     deleteTransaction,
@@ -338,34 +338,30 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
     >();
 
     for (const t of transactions) {
-      if (t.type !== 'expense') continue;
+      if (t.type !== 'expense' || t.status !== 'pending') continue;
       const linkedCard = t.cardId ? cards.find((c) => c.id === t.cardId) : undefined;
       const isCreditExpense = t.paymentMethod === 'credit' || linkedCard?.kind === 'credit';
       if (!isCreditExpense) continue;
       const card =
         linkedCard ?? (cards.length === 1 ? cards[0] : undefined);
       if (!card) {
-        if (t.status === 'pending') {
-          items.push({
-            id: t.id,
-            kind: 'bill',
-            description: t.description,
-            dueDate: t.date,
-            amount: t.amount,
-          });
-        }
+        items.push({
+          id: t.id,
+          kind: 'bill',
+          description: t.description,
+          dueDate: t.date,
+          amount: t.amount,
+        });
         continue;
       }
 
       const dueDate = computeCardDueDateISO(t.date, card.closingDay, card.dueDay);
-      if (dueDate < todayISO) continue;
-
       const key = `${card.id}_${dueDate}`;
       const existing = invoiceGroups.get(key);
       if (existing) {
         existing.amount = Math.round((existing.amount + t.amount) * 100) / 100;
         existing.count += 1;
-        if (t.status === 'pending') existing.pendingTxIds.push(t.id);
+        existing.pendingTxIds.push(t.id);
       } else {
         invoiceGroups.set(key, {
           cardId: card.id,
@@ -374,32 +370,19 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
           dueDate,
           amount: Math.round(t.amount * 100) / 100,
           count: 1,
-          pendingTxIds: t.status === 'pending' ? [t.id] : [],
+          pendingTxIds: [t.id],
         });
       }
     }
 
-    // Subtract any invoice_payment already recorded for that card & due month
     for (const grp of invoiceGroups.values()) {
-      const dueYM = grp.dueDate.slice(0, 7);
-      const paidAlready = transactions
-        .filter(
-          (t) =>
-            t.type === 'invoice_payment' &&
-            t.status === 'completed' &&
-            t.cardId === grp.cardId &&
-            t.date.startsWith(dueYM)
-        )
-        .reduce((s, t) => s + t.amount, 0);
-
-      const remaining = Math.round((grp.amount - paidAlready) * 100) / 100;
-      if (remaining > 0.01) {
+      if (grp.amount > 0.01) {
         items.push({
           id: `inv_${grp.cardId}_${grp.dueDate}`,
           kind: 'card_invoice',
           description: `Fatura ${grp.cardName} (${grp.count} ${grp.count === 1 ? 'item' : 'itens'})`,
           dueDate: grp.dueDate,
-          amount: remaining,
+          amount: grp.amount,
           cardName: grp.cardName,
           cardId: grp.cardId,
           linkedAccountId: grp.linkedAccountId,
@@ -1444,21 +1427,14 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
                       <button
                         onClick={() => {
                           if (bill.kind === 'card_invoice' && bill.cardId) {
-                            addTransaction({
-                              description: `Pagamento ${bill.description}`,
-                              amount: bill.amount,
-                              type: 'invoice_payment',
-                              categoryId: 'cat_outros',
-                              date: bill.dueDate,
-                              status: 'completed',
-                              paymentMethod: 'transfer',
-                              accountId: bill.linkedAccountId || accounts[0]?.id,
+                            payCardInvoice({
                               cardId: bill.cardId,
-                              tags: ['fatura'],
+                              cardName: bill.cardName || 'Cartão',
+                              dueDate: bill.dueDate,
+                              amount: bill.amount,
+                              linkedAccountId: bill.linkedAccountId,
+                              txIds: bill.pendingTxIds ?? [],
                             });
-                            for (const pid of bill.pendingTxIds ?? []) {
-                              toggleTransactionStatus(pid);
-                            }
                           } else {
                             toggleTransactionStatus(bill.id);
                           }
