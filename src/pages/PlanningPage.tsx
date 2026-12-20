@@ -36,6 +36,7 @@ import {
   formatCompactBRL,
   formatShortDateBR,
   getCategoryBudgetForMonth,
+  getMostFrequentCreditCard,
   MONTH_LABELS_PT,
 } from '../utils/formatters';
 
@@ -53,6 +54,7 @@ export const PlanningPage: React.FC = () => {
     categories,
     transactions,
     accounts,
+    cards,
     privacyMode,
     updateCategoryBudget,
     addTransaction,
@@ -98,6 +100,11 @@ export const PlanningPage: React.FC = () => {
   const expenseCategories = useMemo(
     () => categories.filter((c) => c.type === 'expense'),
     [categories]
+  );
+
+  const preferredCardId = useMemo(
+    () => getMostFrequentCreditCard(transactions, cards),
+    [transactions, cards]
   );
 
   // Close modal with ESC
@@ -153,7 +160,8 @@ export const PlanningPage: React.FC = () => {
         subcategory: cat?.subcategories[0],
         date: isoDate,
         status: 'pending',
-        paymentMethod: 'pix',
+        paymentMethod: preferredCardId ? 'credit' : 'pix',
+        cardId: preferredCardId,
         accountId: accounts[0]?.id,
         tags: plannedRecurring ? ['previsto', 'recorrente'] : ['previsto'],
         isRecurring: plannedRecurring,

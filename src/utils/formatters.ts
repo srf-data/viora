@@ -114,3 +114,34 @@ export function getCategoryBudgetForMonth(
   }
   return 0;
 }
+
+/**
+ * Retorna o ID do cartão de crédito mais utilizado pelo usuário (maior nº de lançamentos).
+ * Se nenhum lançamento referenciar cartões ainda, retorna o primeiro cartão de crédito cadastrado.
+ */
+export function getMostFrequentCreditCard(
+  transactions: Array<{ cardId?: string }>,
+  cards: Array<{ id: string; kind: 'credit' | 'debit' | 'both' }>
+): string | undefined {
+  const creditCards = cards.filter((c) => c.kind === 'credit' || c.kind === 'both');
+  if (creditCards.length === 0) return undefined;
+
+  const counts = new Map<string, number>();
+  for (const c of creditCards) counts.set(c.id, 0);
+  for (const t of transactions) {
+    if (t.cardId && counts.has(t.cardId)) {
+      counts.set(t.cardId, (counts.get(t.cardId) ?? 0) + 1);
+    }
+  }
+
+  let bestId = creditCards[0].id;
+  let bestCount = -1;
+  for (const c of creditCards) {
+    const cnt = counts.get(c.id) ?? 0;
+    if (cnt > bestCount) {
+      bestCount = cnt;
+      bestId = c.id;
+    }
+  }
+  return bestId;
+}

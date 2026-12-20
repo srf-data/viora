@@ -28,7 +28,14 @@ import {
   ImportedRowPreview,
   parseStatementFile,
 } from '../utils/statementImporter';
-import { formatBRL, formatDateBR, generateId, getTodayISO, getYesterdayISO } from '../utils/formatters';
+import {
+  formatBRL,
+  formatDateBR,
+  generateId,
+  getMostFrequentCreditCard,
+  getTodayISO,
+  getYesterdayISO,
+} from '../utils/formatters';
 
 interface SmartEntryBarProps {
   onClose?: () => void;
@@ -120,6 +127,12 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
     setPlacePickerOpen(false);
   };
 
+  // Preferred credit card (most frequently used card by the user)
+  const preferredCardId = useMemo(
+    () => getMostFrequentCreditCard(transactions, cards),
+    [transactions, cards]
+  );
+
   // Manual form state
   const [mType, setMType] = useState<TransactionType>('expense');
   const [mDesc, setMDesc] = useState('');
@@ -127,10 +140,17 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
   const [mDate, setMDate] = useState(getTodayISO());
   const [mCategoryId, setMCategoryId] = useState('cat_alimentacao');
   const [mSubcategory, setMSubcategory] = useState('');
-  const [mMethod, setMMethod] = useState<PaymentMethod>('credit');
+  const [mMethod, setMMethod] = useState<PaymentMethod>(preferredCardId ? 'credit' : 'pix');
   const [mAccountId, setMAccountId] = useState(accounts[0]?.id ?? '');
   const [mToAccountId, setMToAccountId] = useState(accounts[1]?.id ?? '');
-  const [mCardId, setMCardId] = useState(cards[0]?.id ?? '');
+  const [mCardId, setMCardId] = useState(preferredCardId ?? cards[0]?.id ?? '');
+
+  useEffect(() => {
+    if (preferredCardId && !mCardId) {
+      setMCardId(preferredCardId);
+      setMMethod('credit');
+    }
+  }, [preferredCardId, mCardId]);
   const [mInstallments, setMInstallments] = useState(1);
   const [mRecurring, setMRecurring] = useState(false);
   const [mMerchant, setMMerchant] = useState('');
@@ -177,6 +197,7 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
           todayISO: getTodayISO(),
           categories: categories.map((c) => ({ id: c.id, name: c.name, type: c.type })),
           cards: cards.map((c) => ({ id: c.id, name: c.name, institution: c.institution })),
+          defaultCardId: preferredCardId ?? '',
         }),
       });
 
@@ -184,17 +205,26 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
         const json = await resp.json();
         if (Array.isArray(json.items) && json.items.length > 0) {
           const mapped: SmartParsedItem[] = json.items.map((it: any) => {
-            const validCard = cards.find((c) => c.id === it.cardId);
+            const isExpense = it.type !== 'income';
+            const explicitCard = cards.find((c) => c.id === it.cardId);
+            const resolvedMethod = (
+              it.paymentMethod || (isExpense && preferredCardId ? 'credit' : 'pix')
+            ) as PaymentMethod;
+            const validCard =
+              explicitCard ??
+              (isExpense && resolvedMethod === 'credit' && preferredCardId
+                ? cards.find((c) => c.id === preferredCardId)
+                : undefined);
             const validCat = categories.find((c) => c.id === it.categoryId);
             return {
               tempId: generateId('ai'),
               description: String(it.description || 'Movimentação'),
               amount: Math.abs(Number(it.amount) || 0),
-              type: it.type === 'income' ? 'income' : 'expense',
+              type: isExpense ? 'expense' : 'income',
               categoryId: validCat ? validCat.id : it.type === 'income' ? 'cat_rec_ativa' : 'cat_diversos',
               date: /^\d{4}-\d{2}-\d{2}$/.test(it.date) ? it.date : getTodayISO(),
-              paymentMethod: (it.paymentMethod || (validCard ? 'credit' : 'pix')) as PaymentMethod,
-              cardId: validCard?.id,
+              paymentMethod: resolvedMethod,
+              cardId: isExpense ? validCard?.id : undefined,
               accountId: validCard?.linkedAccountId ?? accounts[0]?.id,
               merchant: nearbyMerchant || undefined,
               notes: it.notes ? String(it.notes).trim() : undefined,

@@ -49,7 +49,7 @@ export default async function handler(req: any, res: any) {
     return res.status(429).json({ error: 'Limite de requisições atingido. Aguarde 1 minuto.' });
   }
 
-  const { action = 'parse', text, todayISO, categories = [], cards = [], descriptions = [], summary } = req.body || {};
+  const { action = 'parse', text, todayISO, categories = [], cards = [], defaultCardId = '', descriptions = [], summary } = req.body || {};
 
   // MODE C: On-demand personalized financial insights powered by Gemini
   if (action === 'insights') {
@@ -157,10 +157,10 @@ REGRAS OBRIGATÓRIAS:
 2. Separe movimentações distintas mesmo quando separadas por vírgula, ponto final ou "e" (ex: "...não lembro. e gastei 20 reais de taxi" -> cria segundo lançamento "Táxi", valor 20, categoria cat_transporte).
 3. Escolha SEMPRE o categoryId exato da lista abaixo (ex: mercado/supermercado/pão/restaurante = cat_alimentacao, uber/táxi/gasolina = cat_transporte, aluguel/luz/internet = cat_moradia).
 4. Data padrão: ${todayISO || new Date().toISOString().slice(0, 10)}. Interprete "hoje", "ontem", "anteontem", "dia X" corretamente.
-5. Se nenhum cartão/forma de pagamento for citado, use "pix".
+5. Para despesas ("expense"): se o usuário NÃO citar explicitamente outra forma de pagamento (como pix, débito, dinheiro ou boleto), use paymentMethod "credit"${defaultCardId ? ` e cardId "${defaultCardId}" (cartão mais usado pelo usuário)` : ''}. Para receitas ("income"), use "pix" ou "transfer" e cardId "".
 
 Categorias disponíveis: ${catList}.
-Cartões disponíveis (use o cardId exato apenas se o cartão/banco for mencionado, senão deixe string vazia ""): ${cardList}.
+Cartões disponíveis (se o usuário citar um cartão/banco específico use o cardId dele; caso contrário, em despesas no crédito use "${defaultCardId}"): ${cardList}.
 
 Frase do usuário: "${text.trim()}"`;
 

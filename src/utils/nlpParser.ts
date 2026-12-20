@@ -1,5 +1,5 @@
 import { BankAccount, BankCard, Category, PaymentMethod, SmartParsedItem, Transaction } from '../types/finance';
-import { generateId, getTodayISO, getYesterdayISO } from './formatters';
+import { generateId, getMostFrequentCreditCard, getTodayISO, getYesterdayISO } from './formatters';
 
 const KEYWORD_CATEGORY_MAP: Array<{ keywords: string[]; categoryId: string }> = [
   { keywords: ['mercado', 'supermercado', 'atacadao', 'assai', 'carrefour', 'pao de acucar', 'hortifruti', 'feira', 'padaria', 'restaurante', 'ifood', 'almoco', 'almoço', 'jantar', 'cafe', 'café', 'lanche', 'pizza', 'burger', 'hamburguer', 'sushi', 'acougue', 'açougue'], categoryId: 'cat_alimentacao' },
@@ -237,16 +237,28 @@ export function parseNaturalLanguageInput(
     const type: 'income' | 'expense' = clauseIsIncome ? 'income' : 'expense';
 
     const clauseBank = detectInstitution(clause, cards, accounts);
-    const cardId = clauseBank.cardId ?? (type === 'expense' ? globalBank.cardId : undefined);
+    const preferredCardId = getMostFrequentCreditCard(history, cards);
+    const explicitMethod = clauseBank.paymentMethod ?? globalBank.paymentMethod;
+    const explicitCardId = clauseBank.cardId ?? (type === 'expense' ? globalBank.cardId : undefined);
+
+    // Padrão para despesas sem forma de pagamento explícita: crédito no cartão mais usado
+    const paymentMethod: PaymentMethod =
+      explicitMethod ??
+      (type === 'income'
+        ? 'transfer'
+        : explicitCardId || preferredCardId
+        ? 'credit'
+        : 'pix');
+
+    const cardId =
+      type === 'expense'
+        ? explicitCardId ?? (paymentMethod === 'credit' ? preferredCardId : undefined)
+        : undefined;
+
     const accountId =
       clauseBank.accountId ??
       globalBank.accountId ??
       accounts[0]?.id;
-
-    const paymentMethod: PaymentMethod =
-      clauseBank.paymentMethod ??
-      globalBank.paymentMethod ??
-      (cardId ? 'credit' : type === 'income' ? 'transfer' : 'pix');
 
     // Installments: "3x", "em 6 vezes"
     const instMatch = clause.match(/\b(?:em\s+)?(\d{1,2})\s*(?:x|vezes|parcelas?)\b/i);
