@@ -110,33 +110,28 @@ export function recalculateAssetFromMovements(
   totalYield: number;
 } {
   const qty = quantity > 0 ? quantity : 1;
-  const sorted = [...movements].sort((a, b) => a.date.localeCompare(b.date));
 
-  let invested = 0;
-  let current = 0;
   let totalIn = 0;
   let totalOut = 0;
   let totalYield = 0;
 
-  for (const m of sorted) {
+  for (const m of movements) {
     const amt = Math.max(0, m.amount);
     if (amt <= 0) continue;
 
     if (m.type === 'aporte') {
-      invested += amt;
-      current += amt;
       totalIn += amt;
     } else if (m.type === 'rendimento') {
-      current += amt;
       totalYield += amt;
     } else if (m.type === 'resgate') {
-      const actual = Math.min(amt, current);
-      const ratio = current > 0 ? Math.max(0, (current - actual) / current) : 0;
-      invested = invested * ratio;
-      current = Math.max(0, current - actual);
       totalOut += amt;
     }
   }
+
+  // Regra contábil exata e independente da ordem das datas:
+  // Saldo Final = Saldo Inicial + Entradas + Rendimentos - Saídas
+  const current = Math.max(0, Math.round((totalIn + totalYield - totalOut) * 100) / 100);
+  const invested = Math.max(0, Math.round((totalIn - totalOut) * 100) / 100);
 
   return {
     averagePrice: Math.round((invested / qty) * 100) / 100,
@@ -201,8 +196,11 @@ export function getInvestmentSummary(asset: InvestmentAsset): InvestmentSummary 
       ? Math.round((asset.movements.find((m) => m.id === initId)?.amount ?? 0) * 100) / 100
       : 0;
     const additionalIn = Math.max(0, Math.round((calc.totalIn - initialBalance) * 100) / 100);
-    const netInvested = Math.round(asset.quantity * asset.averagePrice * 100) / 100;
-    const currentBalance = Math.round(asset.quantity * asset.currentPrice * 100) / 100;
+    const netInvested = Math.max(0, Math.round((calc.totalIn - calc.totalOut) * 100) / 100);
+    const currentBalance = Math.max(
+      0,
+      Math.round((calc.totalIn + calc.totalYield - calc.totalOut) * 100) / 100
+    );
     const gain = Math.round((currentBalance - netInvested) * 100) / 100;
     const gainPct = netInvested > 0 ? (gain / netInvested) * 100 : 0;
     return {

@@ -344,6 +344,19 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       return { categories, transactions };
     };
 
+    const normalizeInvestments = (rawInvs: InvestmentAsset[] | undefined): InvestmentAsset[] => {
+      return (rawInvs ?? []).map((inv) => {
+        if (!inv.movements || inv.movements.length === 0) return inv;
+        const calc = recalculateAssetFromMovements(inv.quantity, inv.movements);
+        return {
+          ...inv,
+          averagePrice: calc.averagePrice,
+          currentPrice: calc.currentPrice,
+          previousYield: calc.previousYield,
+        };
+      });
+    };
+
     const hydrateLocal = () => {
       try {
         const raw = localStorage.getItem(key);
@@ -358,7 +371,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
             goals: parsed.goals ?? [],
             savingsTargetPct: parsed.savingsTargetPct,
             monthlyBudgetOverride: parsed.monthlyBudgetOverride,
-            investments: parsed.investments ?? (user.isDemo ? DEMO_INVESTMENTS : []),
+            investments: normalizeInvestments(parsed.investments ?? (user.isDemo ? DEMO_INVESTMENTS : [])),
             stockTrades: parsed.stockTrades ?? (user.isDemo ? DEMO_STOCK_TRADES : []),
             optionTrades: parsed.optionTrades ?? (user.isDemo ? DEMO_OPTION_TRADES : []),
             operationalCosts: parsed.operationalCosts ?? DEFAULT_OPERATIONAL_COSTS,
@@ -398,7 +411,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
               goals: parsed.goals ?? [],
               savingsTargetPct: parsed.savingsTargetPct,
               monthlyBudgetOverride: parsed.monthlyBudgetOverride,
-              investments: parsed.investments ?? [],
+              investments: normalizeInvestments(parsed.investments),
               stockTrades: parsed.stockTrades ?? [],
               optionTrades: parsed.optionTrades ?? [],
               operationalCosts: parsed.operationalCosts ?? DEFAULT_OPERATIONAL_COSTS,
