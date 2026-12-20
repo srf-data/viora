@@ -54,7 +54,8 @@ export interface Category {
 export interface Transaction {
   id: string;
   description: string;
-  amount: number; // always positive
+  amount: number; // always positive (valor realizado ou atual)
+  plannedAmount?: number; // valor originalmente previsto (quando difere do realizado)
   type: TransactionType;
   categoryId: string;
   subcategory?: string;

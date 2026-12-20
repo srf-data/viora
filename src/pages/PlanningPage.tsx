@@ -1,15 +1,22 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
+  CalendarClock,
+  Check,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
-  Minus,
+  Pencil,
   Percent,
   PiggyBank,
   Plus,
   SlidersHorizontal,
+  Trash2,
   TrendingDown,
   TrendingUp,
+  Undo2,
+  X,
 } from 'lucide-react';
 import {
   Area,
@@ -22,14 +29,30 @@ import {
 } from 'recharts';
 import { useFinance } from '../store/financeStore';
 import { VioraSelect } from '../components/ui/VioraSelect';
-import { formatBRL, formatCompactBRL, MONTH_LABELS_PT } from '../utils/formatters';
+import { VioraDatePicker } from '../components/ui/VioraDatePicker';
+import { Transaction } from '../types/finance';
+import { formatBRL, formatCompactBRL, formatShortDateBR, MONTH_LABELS_PT } from '../utils/formatters';
+
+function parseBRLInput(raw: string): number {
+  const c = raw.replace(/[R$\s]/g, '').trim();
+  if (!c) return 0;
+  if (c.includes(',') && c.includes('.')) {
+    return parseFloat(c.replace(/\./g, '').replace(',', '.')) || 0;
+  }
+  return parseFloat(c.replace(',', '.')) || 0;
+}
 
 export const PlanningPage: React.FC = () => {
   const {
     categories,
     transactions,
+    accounts,
     privacyMode,
     updateCategoryBudget,
+    addTransaction,
+    updateTransaction,
+    deleteTransaction,
+    toggleTransactionStatus,
     savingsTargetPct,
     setSavingsTargetPct,
   } = useFinance();
@@ -40,6 +63,27 @@ export const PlanningPage: React.FC = () => {
   const [viewMode, setViewMode] = useState<'monthly' | 'annual'>('monthly');
   const [expandedCatId, setExpandedCatId] = useState<string | null>(null);
 
+  // Inline editing of category monthly budget (Previsto)
+  const [editingBudgetCatId, setEditingBudgetCatId] = useState<string | null>(null);
+  const [budgetInput, setBudgetInput] = useState('');
+
+  // Modal to add a new planned expense (Gasto Previsto)
+  const [showPlannedModal, setShowPlannedModal] = useState(false);
+  const [plannedDesc, setPlannedDesc] = useState('');
+  const [plannedAmountInput, setPlannedAmountInput] = useState('');
+  const [plannedCategoryId, setPlannedCategoryId] = useState('');
+  const [plannedDate, setPlannedDate] = useState('');
+  const [plannedAddToCategoryBudget, setPlannedAddToCategoryBudget] = useState(true);
+
+  // Inline "Realizar / Pagar" confirmation for a pending/planned item (allows same or different realized value)
+  const [realizingTxId, setRealizingTxId] = useState<string | null>(null);
+  const [realizeAmountInput, setRealizeAmountInput] = useState('');
+
+  // Inline edit of a pending/planned item's planned amount & description
+  const [editingPlannedTxId, setEditingPlannedTxId] = useState<string | null>(null);
+  const [editPlannedDesc, setEditPlannedDesc] = useState('');
+  const [editPlannedAmt, setEditPlannedAmt] = useState('');
+
   const selectedYM = `${selectedYear}-${String(selectedMonth + 1).padStart(2, '0')}`;
 
   const expenseCategories = useMemo(
@@ -47,11 +91,86 @@ export const PlanningPage: React.FC = () => {
     [categories]
   );
 
+  // Close modal with ESC
+  useEffect(() => {
+    if (!showPlannedModal) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowPlannedModal(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [showPlannedModal]);
+
+  const openNewPlannedModal = (presetCategoryId?: string) => {
+    const targetCatId = presetCategoryId || expenseCategories[0]?.id || 'cat_moradia';
+    const targetCat = expenseCategories.find((c) => c.id === targetCatId);
+    const defaultDay = String(Math.min(now.getDate(), 28)).padStart(2, '0');
+    setPlannedCategoryId(targetCatId);
+    setPlannedDesc('');
+    setPlannedAmountInput('');
+    setPlannedDate(`${selectedYM}-${defaultDay}`);
+    setPlannedAddToCategoryBudget((targetCat?.monthlyBudget ?? 0) === 0);
+    setShowPlannedModal(true);
+  };
+
+  const handleSaveNewPlanned = (e: React.FormEvent) => {
+    e.preventDefault();
+    const amount = parseBRLInput(plannedAmountInput);
+    if (!plannedDesc.trim() || amount <= 0 || !plannedCategoryId) return;
+
+    const cat = expenseCategories.find((c) => c.id === plannedCategoryId);
+    addTransaction({
+      description: plannedDesc.trim(),
+      amount: Math.round(amount * 100) / 100,
+      plannedAmount: Math.round(amount * 100) / 100,
+      type: 'expense',
+      categoryId: plannedCategoryId,
+      subcategory: cat?.subcategories[0],
+      date: plannedDate || `${selectedYM}-15`,
+      status: 'pending',
+      paymentMethod: 'pix',
+      accountId: accounts[0]?.id,
+      tags: ['previsto'],
+      notes: 'Gasto previsto criado no Planejamento',
+    });
+
+    if (plannedAddToCategoryBudget && cat) {
+      updateCategoryBudget(cat.id, Math.round(((cat.monthlyBudget ?? 0) + amount) * 100) / 100);
+    }
+
+    setExpandedCatId(plannedCategoryId);
+    setShowPlannedModal(false);
+  };
+
+  const handleConfirmRealize = (tx: Transaction) => {
+    const actualVal = parseBRLInput(realizeAmountInput);
+    if (actualVal <= 0) return;
+    updateTransaction(tx.id, {
+      status: 'completed',
+      amount: Math.round(actualVal * 100) / 100,
+      plannedAmount: tx.plannedAmount ?? tx.amount,
+    });
+    setRealizingTxId(null);
+    setRealizeAmountInput('');
+  };
+
+  const handleSavePlannedEdit = (tx: Transaction) => {
+    const newAmt = parseBRLInput(editPlannedAmt);
+    if (!editPlannedDesc.trim() || newAmt <= 0) return;
+    updateTransaction(tx.id, {
+      description: editPlannedDesc.trim(),
+      amount: Math.round(newAmt * 100) / 100,
+      plannedAmount: Math.round(newAmt * 100) / 100,
+    });
+    setEditingPlannedTxId(null);
+  };
+
   // Monthly metrics
   const monthlySummary = useMemo(() => {
     let activeIncome = 0;
     let passiveIncome = 0;
-    let totalExpense = 0;
+    let totalPaidExpense = 0;
+    let totalPendingExpense = 0;
 
     for (const tx of transactions) {
       if (!tx.date.startsWith(selectedYM)) continue;
@@ -59,12 +178,14 @@ export const PlanningPage: React.FC = () => {
         if (tx.categoryId === 'cat_rec_passiva') passiveIncome += tx.amount;
         else activeIncome += tx.amount;
       } else if (tx.type === 'expense') {
-        totalExpense += tx.amount;
+        if (tx.status === 'completed') totalPaidExpense += tx.amount;
+        else totalPendingExpense += tx.amount;
       }
     }
 
+    const totalExpense = totalPaidExpense + totalPendingExpense;
     const totalIncome = activeIncome + passiveIncome;
-    const saved = totalIncome - totalExpense;
+    const saved = totalIncome - totalPaidExpense;
     const committedPct = totalIncome > 0 ? (totalExpense / totalIncome) * 100 : 0;
     const savedPct = totalIncome > 0 ? (saved / totalIncome) * 100 : 0;
     const independencePct = totalExpense > 0 ? (passiveIncome / totalExpense) * 100 : 0;
@@ -76,6 +197,8 @@ export const PlanningPage: React.FC = () => {
       activeIncome,
       passiveIncome,
       totalIncome,
+      totalPaidExpense,
+      totalPendingExpense,
       totalExpense,
       saved,
       committedPct,
@@ -87,29 +210,37 @@ export const PlanningPage: React.FC = () => {
     };
   }, [transactions, selectedYM, savingsTargetPct]);
 
-  // Per-category monthly breakdown with subcategories
+  // Per-category monthly breakdown:
+  // Realizado = despesas PAGAS (status === 'completed')
+  // Pendente = despesas A PAGAR / PREVISTAS (status === 'pending')
   const categoryRows = useMemo(() => {
     return expenseCategories.map((cat) => {
-      const catTxs = transactions.filter(
-        (t) => t.type === 'expense' && t.categoryId === cat.id && t.date.startsWith(selectedYM)
-      );
-      const realized = catTxs.reduce((s, t) => s + t.amount, 0);
-      const budget = cat.monthlyBudget ?? 0;
-      const pctUsed = budget > 0 ? (realized / budget) * 100 : realized > 0 ? 100 : 0;
+      const catTxs = transactions
+        .filter((t) => t.type === 'expense' && t.categoryId === cat.id && t.date.startsWith(selectedYM))
+        .sort((a, b) => a.date.localeCompare(b.date));
 
-      const subMap = new Map<string, number>();
-      for (const tx of catTxs) {
-        const sub = tx.subcategory || 'Sem subcategoria';
-        subMap.set(sub, (subMap.get(sub) ?? 0) + tx.amount);
-      }
+      const paidTxs = catTxs.filter((t) => t.status === 'completed');
+      const pendingTxs = catTxs.filter((t) => t.status === 'pending');
+
+      const realized = paidTxs.reduce((s, t) => s + t.amount, 0);
+      const pendingTotal = pendingTxs.reduce((s, t) => s + t.amount, 0);
+      const itemsPlannedSum = catTxs.reduce((s, t) => s + (t.plannedAmount ?? t.amount), 0);
+      const budget = cat.monthlyBudget ?? 0;
+
+      const pctPaid = budget > 0 ? (realized / budget) * 100 : realized > 0 ? 100 : 0;
+      const pctPending = budget > 0 ? (pendingTotal / budget) * 100 : 0;
 
       return {
         category: cat,
         budget,
         realized,
+        pendingTotal,
+        itemsPlannedSum,
         diff: budget - realized,
-        pctUsed,
-        subBreakdown: Array.from(subMap.entries()).sort((a, b) => b[1] - a[1]),
+        pctPaid,
+        pctPending,
+        paidTxs,
+        pendingTxs,
       };
     });
   }, [expenseCategories, transactions, selectedYM]);
@@ -164,9 +295,9 @@ export const PlanningPage: React.FC = () => {
       {/* Header & Controls */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="font-display text-xl font-bold">Controle Financeiro Pessoal</h2>
+          <h2 className="font-display text-xl font-bold">Planejamento — Previsto × Realizado</h2>
           <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-            Receitas ativas e passivas, limites por categoria, renda comprometida e planejamento anual.
+            Defina o previsto por categoria, lance gastos previstos e marque como Pago para cair automaticamente em Realizado.
           </p>
         </div>
 
@@ -219,7 +350,7 @@ export const PlanningPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Top 4 Indicators (from CONTROLE FINANCEIRO PESSOAL) */}
+      {/* Top 4 Indicators */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
         <div className="viora-card p-4 space-y-2">
           <div className="flex items-center justify-between text-xs" style={{ color: 'var(--text-muted)' }}>
@@ -263,7 +394,7 @@ export const PlanningPage: React.FC = () => {
 
         <div className="viora-card p-4 space-y-2">
           <div className="flex items-center justify-between text-xs" style={{ color: 'var(--text-muted)' }}>
-            <span>Economizado (Receitas − Despesas)</span>
+            <span>Economizado (Receitas − Pagos)</span>
             <PiggyBank size={15} style={{ color: 'var(--accent-secondary)' }} />
           </div>
           <div
@@ -304,7 +435,7 @@ export const PlanningPage: React.FC = () => {
           <div>
             <div className="text-xs font-semibold">Meta de Economia Mensal ({savingsTargetPct}% da renda)</div>
             <div className="text-[11px] mt-0.5 tabular-nums" style={{ color: 'var(--text-muted)' }}>
-              Referências da planilha: 30% = {formatBRL(monthlySummary.benchmark30, privacyMode)} • 50% ={' '}
+              Referências: 30% = {formatBRL(monthlySummary.benchmark30, privacyMode)} • 50% ={' '}
               {formatBRL(monthlySummary.benchmark50, privacyMode)}
             </div>
           </div>
@@ -324,176 +455,530 @@ export const PlanningPage: React.FC = () => {
         </div>
       </div>
 
-      {/* VIEW 1: MONTHLY PREVISTO x REALIZADO BY CATEGORY & SUBCATEGORY */}
+      {/* VIEW 1: MONTHLY PREVISTO x REALIZADO BY CATEGORY */}
       {viewMode === 'monthly' && (
         <div className="viora-card p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="text-sm font-semibold">
-                Orçamento por Categoria — {MONTH_LABELS_PT[selectedMonth]}/{selectedYear}
+                Previsto × Realizado por Categoria — {MONTH_LABELS_PT[selectedMonth]}/{selectedYear}
               </h3>
               <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                Edite o limite mensal previsto diretamente e clique em uma categoria para expandir suas subcategorias.
+                Clique no lápis para editar o <strong>Previsto</strong> de cada categoria, ou abra uma categoria para lançar e realizar gastos previstos. Despesas marcadas como <strong>Pago</strong> entram automaticamente em <strong>Realizado</strong>.
               </p>
             </div>
-            <div className="text-xs tabular-nums" style={{ color: 'var(--text-secondary)' }}>
-              Total Previsto: <strong>{formatBRL(totalBudget, privacyMode)}</strong> • Realizado:{' '}
-              <strong>{formatBRL(monthlySummary.totalExpense, privacyMode)}</strong>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div
+                className="flex flex-wrap items-center gap-3 px-3 py-1.5 rounded-xl text-[11px] tabular-nums border"
+                style={{ backgroundColor: 'var(--bg-muted)', borderColor: 'var(--border-subtle)' }}
+              >
+                <span>
+                  Previsto: <strong style={{ color: 'var(--text-primary)' }}>{formatBRL(totalBudget, privacyMode)}</strong>
+                </span>
+                <span style={{ color: 'var(--border-strong)' }}>|</span>
+                <span>
+                  Realizado (Pago):{' '}
+                  <strong style={{ color: 'var(--accent-secondary)' }}>
+                    {formatBRL(monthlySummary.totalPaidExpense, privacyMode)}
+                  </strong>
+                </span>
+                {monthlySummary.totalPendingExpense > 0 && (
+                  <>
+                    <span style={{ color: 'var(--border-strong)' }}>|</span>
+                    <span>
+                      Pendente:{' '}
+                      <strong style={{ color: 'var(--warning)' }}>
+                        {formatBRL(monthlySummary.totalPendingExpense, privacyMode)}
+                      </strong>
+                    </span>
+                  </>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => openNewPlannedModal()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold text-white cursor-pointer transition-opacity hover:opacity-90"
+                style={{ backgroundColor: 'var(--accent-primary)' }}
+              >
+                <Plus size={14} /> Novo previsto
+              </button>
             </div>
           </div>
 
           <div className="space-y-2.5">
-            {categoryRows.map(({ category, budget, realized, diff, pctUsed, subBreakdown }) => {
-              const isExpanded = expandedCatId === category.id;
-              const isOver = budget > 0 && realized > budget;
-              return (
-                <div
-                  key={category.id}
-                  className="rounded-2xl border overflow-hidden transition-colors"
-                  style={{
-                    backgroundColor: 'var(--bg-card-elevated)',
-                    borderColor: isOver ? 'rgba(244,63,94,0.35)' : 'var(--border-subtle)',
-                  }}
-                >
-                  <div className="p-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3">
-                    <button
-                      type="button"
-                      onClick={() => setExpandedCatId(isExpanded ? null : category.id)}
-                      className="flex items-center gap-2.5 text-left cursor-pointer min-w-0 flex-1"
-                    >
-                      {isExpanded ? (
-                        <ChevronDown size={15} style={{ color: 'var(--text-muted)' }} />
-                      ) : (
-                        <ChevronRight size={15} style={{ color: 'var(--text-muted)' }} />
-                      )}
-                      <span
-                        className="w-2.5 h-2.5 rounded-full shrink-0"
-                        style={{ backgroundColor: category.color }}
-                      />
-                      <span className="text-xs font-semibold truncate">{category.name}</span>
-                      {isOver && (
+            {categoryRows.map(
+              ({
+                category,
+                budget,
+                realized,
+                pendingTotal,
+                itemsPlannedSum,
+                diff,
+                pctPaid,
+                pctPending,
+                paidTxs,
+                pendingTxs,
+              }) => {
+                const isExpanded = expandedCatId === category.id;
+                const isEditingBudget = editingBudgetCatId === category.id;
+                const isOver = budget > 0 && realized > budget;
+
+                return (
+                  <div
+                    key={category.id}
+                    className="rounded-2xl border overflow-hidden transition-colors"
+                    style={{
+                      backgroundColor: 'var(--bg-card-elevated)',
+                      borderColor: isOver ? 'rgba(244,63,94,0.35)' : 'var(--border-subtle)',
+                    }}
+                  >
+                    <div className="p-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3">
+                      <button
+                        type="button"
+                        onClick={() => setExpandedCatId(isExpanded ? null : category.id)}
+                        className="flex items-center gap-2.5 text-left cursor-pointer min-w-0 flex-1"
+                      >
+                        {isExpanded ? (
+                          <ChevronDown size={15} style={{ color: 'var(--text-muted)' }} />
+                        ) : (
+                          <ChevronRight size={15} style={{ color: 'var(--text-muted)' }} />
+                        )}
                         <span
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold"
-                          style={{ backgroundColor: 'var(--expense-soft)', color: 'var(--expense)' }}
-                        >
-                          <AlertTriangle size={10} /> Acima do limite
-                        </span>
-                      )}
-                    </button>
+                          className="w-2.5 h-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: category.color }}
+                        />
+                        <span className="text-xs font-semibold truncate">{category.name}</span>
 
-                    <div className="flex flex-wrap items-center gap-3 sm:gap-4 text-xs">
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                          Limite:
-                        </span>
-                        <div
-                          className="inline-flex items-center rounded-xl border overflow-hidden"
-                          style={{
-                            backgroundColor: 'var(--bg-muted)',
-                            borderColor: 'var(--border-subtle)',
-                          }}
-                        >
-                          <button
-                            type="button"
-                            onClick={() => updateCategoryBudget(category.id, Math.max(0, budget - 50))}
-                            className="px-2 py-1.5 hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
-                            style={{ color: 'var(--text-secondary)' }}
-                            title="Diminuir R$ 50"
+                        {pendingTxs.length > 0 && (
+                          <span
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium shrink-0"
+                            style={{ backgroundColor: 'rgba(245,158,11,0.14)', color: 'var(--warning)' }}
                           >
-                            <Minus size={11} strokeWidth={1.8} />
-                          </button>
-                          <input
-                            type="number"
-                            min={0}
-                            step={50}
-                            value={budget}
-                            onChange={(e) =>
-                              updateCategoryBudget(category.id, parseFloat(e.target.value) || 0)
-                            }
-                            className="w-16 bg-transparent py-1 text-xs text-center font-medium tabular-nums outline-none"
-                            style={{ color: 'var(--text-primary)' }}
-                          />
-                          <button
-                            type="button"
-                            onClick={() => updateCategoryBudget(category.id, budget + 50)}
-                            className="px-2 py-1.5 hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
-                            style={{ color: 'var(--text-secondary)' }}
-                            title="Aumentar R$ 50"
+                            {pendingTxs.length} {pendingTxs.length === 1 ? 'previsto' : 'previstos'}
+                          </span>
+                        )}
+
+                        {paidTxs.length > 0 && (
+                          <span
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium shrink-0"
+                            style={{ backgroundColor: 'var(--income-soft)', color: 'var(--income)' }}
                           >
-                            <Plus size={11} strokeWidth={1.8} />
-                          </button>
-                        </div>
-                      </div>
+                            {paidTxs.length} {paidTxs.length === 1 ? 'pago' : 'pagos'}
+                          </span>
+                        )}
 
-                      <div className="w-28 text-right tabular-nums">
-                        <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                          Realizado
-                        </div>
-                        <div className="font-semibold">{formatBRL(realized, privacyMode)}</div>
-                      </div>
+                        {isOver && (
+                          <span
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold shrink-0"
+                            style={{ backgroundColor: 'var(--expense-soft)', color: 'var(--expense)' }}
+                          >
+                            <AlertTriangle size={10} /> Acima do previsto
+                          </span>
+                        )}
+                      </button>
 
-                      <div className="w-24 text-right tabular-nums">
-                        <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                          {diff >= 0 ? 'Disponível' : 'Excedente'}
-                        </div>
-                        <div
-                          className="font-semibold"
-                          style={{ color: diff >= 0 ? 'var(--income)' : 'var(--expense)' }}
-                        >
-                          {formatBRL(Math.abs(diff), privacyMode)}
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Progress strip */}
-                  <div className="px-3.5 pb-3">
-                    <div className="h-1.5 rounded-full overflow-hidden" style={{ backgroundColor: 'var(--bg-muted)' }}>
-                      <div
-                        className="h-full rounded-full transition-all duration-300"
-                        style={{
-                          width: `${Math.min(100, pctUsed)}%`,
-                          backgroundColor: isOver ? 'var(--expense)' : category.color,
-                        }}
-                      />
-                    </div>
-                  </div>
-
-                  {/* Subcategories drilldown */}
-                  {isExpanded && (
-                    <div
-                      className="px-4 py-3 border-t text-xs space-y-2"
-                      style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-card)' }}
-                    >
-                      <div className="text-[11px] font-semibold" style={{ color: 'var(--text-muted)' }}>
-                        Subcategorias registradas em {MONTH_LABELS_PT[selectedMonth]}:
-                      </div>
-                      {subBreakdown.length === 0 ? (
-                        <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                          Nenhum lançamento nesta categoria neste mês. Subcategorias disponíveis:{' '}
-                          {category.subcategories.slice(0, 6).join(', ')}.
-                        </p>
-                      ) : (
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-                          {subBreakdown.map(([subName, val]) => (
-                            <div
-                              key={subName}
-                              className="flex items-center justify-between px-3 py-2 rounded-xl"
-                              style={{ backgroundColor: 'var(--bg-muted)' }}
-                            >
-                              <span className="truncate pr-2">{subName}</span>
-                              <span className="font-semibold tabular-nums shrink-0">
-                                {formatBRL(val, privacyMode)}
-                              </span>
+                      {/* 3 clear columns: Previsto (editável) | Realizado (Pago) | Restante */}
+                      <div className="flex flex-wrap items-center gap-3 sm:gap-5 text-xs">
+                        {/* Previsto */}
+                        <div className="min-w-[130px] text-right">
+                          <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                            Previsto
+                          </div>
+                          {isEditingBudget ? (
+                            <div className="flex items-center justify-end gap-1 mt-0.5">
+                              <input
+                                type="text"
+                                autoFocus
+                                value={budgetInput}
+                                onChange={(e) => setBudgetInput(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    updateCategoryBudget(category.id, Math.max(0, parseBRLInput(budgetInput)));
+                                    setEditingBudgetCatId(null);
+                                  } else if (e.key === 'Escape') {
+                                    setEditingBudgetCatId(null);
+                                  }
+                                }}
+                                placeholder="0,00"
+                                className="viora-input w-24 px-2 py-0.5 text-xs text-right tabular-nums"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  updateCategoryBudget(category.id, Math.max(0, parseBRLInput(budgetInput)));
+                                  setEditingBudgetCatId(null);
+                                }}
+                                className="p-1 rounded-lg text-white cursor-pointer"
+                                style={{ backgroundColor: 'var(--accent-primary)' }}
+                                title="Salvar previsto"
+                              >
+                                <Check size={11} />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingBudgetCatId(null)}
+                                className="p-1 rounded-lg hover:bg-[var(--bg-muted)] cursor-pointer"
+                                style={{ color: 'var(--text-muted)' }}
+                              >
+                                <X size={11} />
+                              </button>
                             </div>
-                          ))}
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingBudgetCatId(category.id);
+                                setBudgetInput(budget > 0 ? budget.toFixed(2).replace('.', ',') : '');
+                              }}
+                              className="inline-flex items-center justify-end gap-1.5 font-semibold tabular-nums hover:underline cursor-pointer"
+                              style={{ color: budget > 0 ? 'var(--text-primary)' : 'var(--text-muted)' }}
+                              title="Clique para editar o valor previsto desta categoria"
+                            >
+                              <span>{formatBRL(budget, privacyMode)}</span>
+                              <Pencil size={11} style={{ color: 'var(--accent-secondary)' }} />
+                            </button>
+                          )}
                         </div>
-                      )}
+
+                        {/* Realizado (Pagos) */}
+                        <div className="min-w-[105px] text-right tabular-nums">
+                          <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                            Realizado (Pago)
+                          </div>
+                          <div className="font-semibold">{formatBRL(realized, privacyMode)}</div>
+                          {pendingTotal > 0 && (
+                            <div className="text-[10px]" style={{ color: 'var(--warning)' }}>
+                              +{formatBRL(pendingTotal, privacyMode)} pendente
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Disponível / Excedente */}
+                        <div className="min-w-[92px] text-right tabular-nums">
+                          <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                            {diff >= 0 ? 'Disponível' : 'Excedente'}
+                          </div>
+                          <div
+                            className="font-semibold"
+                            style={{
+                              color:
+                                budget === 0 && realized === 0
+                                  ? 'var(--text-muted)'
+                                  : diff >= 0
+                                  ? 'var(--income)'
+                                  : 'var(--expense)',
+                            }}
+                          >
+                            {formatBRL(Math.abs(diff), privacyMode)}
+                          </div>
+                        </div>
+                      </div>
                     </div>
-                  )}
-                </div>
-              );
-            })}
+
+                    {/* Dual progress strip: solid = Pago (Realizado), faded = Pendente */}
+                    <div className="px-3.5 pb-3">
+                      <div
+                        className="h-1.5 rounded-full overflow-hidden flex"
+                        style={{ backgroundColor: 'var(--bg-muted)' }}
+                      >
+                        <div
+                          className="h-full transition-all duration-300"
+                          style={{
+                            width: `${Math.min(100, pctPaid)}%`,
+                            backgroundColor: isOver ? 'var(--expense)' : category.color,
+                          }}
+                        />
+                        {pctPending > 0 && pctPaid < 100 && (
+                          <div
+                            className="h-full transition-all duration-300 opacity-35"
+                            style={{
+                              width: `${Math.min(100 - Math.min(100, pctPaid), pctPending)}%`,
+                              backgroundColor: 'var(--warning)',
+                            }}
+                            title={`Pendente: ${formatBRL(pendingTotal, privacyMode)}`}
+                          />
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Expanded Drilldown: Itens Previstos (Pendentes) + Já Realizados (Pagos) */}
+                    {isExpanded && (
+                      <div
+                        className="px-4 py-3.5 border-t text-xs space-y-4"
+                        style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-card)' }}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="text-[11px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                            Lançamentos de {category.name} em {MONTH_LABELS_PT[selectedMonth]}/{selectedYear}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            {itemsPlannedSum > 0 && Math.abs(itemsPlannedSum - budget) > 0.01 && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateCategoryBudget(category.id, Math.round(itemsPlannedSum * 100) / 100)
+                                }
+                                className="px-2.5 py-1 rounded-lg text-[11px] font-medium border cursor-pointer hover:bg-[var(--bg-muted)] transition-colors"
+                                style={{
+                                  borderColor: 'var(--border-strong)',
+                                  color: 'var(--accent-secondary)',
+                                }}
+                                title="Igualar o Previsto da categoria à soma dos itens cadastrados"
+                              >
+                                Igualar previsto à soma ({formatBRL(itemsPlannedSum, privacyMode)})
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => openNewPlannedModal(category.id)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold text-white cursor-pointer"
+                              style={{ backgroundColor: 'var(--accent-primary)' }}
+                            >
+                              <Plus size={12} /> Adicionar previsto
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* 1. Pendentes / Previstos a pagar */}
+                        <div className="space-y-2">
+                          <div
+                            className="flex items-center gap-1.5 text-[11px] font-semibold"
+                            style={{ color: 'var(--warning)' }}
+                          >
+                            <CalendarClock size={13} />
+                            <span>Previstos / A Pagar ({pendingTxs.length})</span>
+                          </div>
+
+                          {pendingTxs.length === 0 ? (
+                            <p className="text-[11px] pl-1" style={{ color: 'var(--text-muted)' }}>
+                              Nenhum gasto previsto pendente nesta categoria. Clique em <strong>Adicionar previsto</strong> para planejar uma conta.
+                            </p>
+                          ) : (
+                            <div className="space-y-1.5">
+                              {pendingTxs.map((tx) => {
+                                const isRealizing = realizingTxId === tx.id;
+                                const isEditing = editingPlannedTxId === tx.id;
+                                return (
+                                  <div
+                                    key={tx.id}
+                                    className="rounded-xl px-3 py-2.5 border space-y-2"
+                                    style={{
+                                      backgroundColor: 'var(--bg-muted)',
+                                      borderColor: 'var(--border-subtle)',
+                                    }}
+                                  >
+                                    {isEditing ? (
+                                      <div className="flex flex-wrap items-center gap-2">
+                                        <input
+                                          type="text"
+                                          value={editPlannedDesc}
+                                          onChange={(e) => setEditPlannedDesc(e.target.value)}
+                                          className="viora-input flex-1 min-w-[140px] px-2.5 py-1 text-xs"
+                                          placeholder="Descrição"
+                                        />
+                                        <input
+                                          type="text"
+                                          value={editPlannedAmt}
+                                          onChange={(e) => setEditPlannedAmt(e.target.value)}
+                                          className="viora-input w-28 px-2.5 py-1 text-xs tabular-nums"
+                                          placeholder="Valor previsto"
+                                        />
+                                        <button
+                                          type="button"
+                                          onClick={() => handleSavePlannedEdit(tx)}
+                                          className="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-white cursor-pointer"
+                                          style={{ backgroundColor: 'var(--accent-primary)' }}
+                                        >
+                                          Salvar
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => setEditingPlannedTxId(null)}
+                                          className="p-1 rounded hover:bg-[var(--bg-card)] cursor-pointer"
+                                          style={{ color: 'var(--text-muted)' }}
+                                        >
+                                          <X size={13} />
+                                        </button>
+                                      </div>
+                                    ) : (
+                                      <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <div className="min-w-0">
+                                          <div className="font-medium truncate">{tx.description}</div>
+                                          <div className="text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+                                            Previsto para {formatShortDateBR(tx.date)}
+                                            {tx.subcategory ? ` · ${tx.subcategory}` : ''}
+                                          </div>
+                                        </div>
+
+                                        <div className="flex items-center gap-2 shrink-0">
+                                          <span className="font-semibold tabular-nums">
+                                            {formatBRL(tx.amount, privacyMode)}
+                                          </span>
+
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setRealizingTxId(isRealizing ? null : tx.id);
+                                              setRealizeAmountInput(tx.amount.toFixed(2).replace('.', ','));
+                                            }}
+                                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer transition-colors"
+                                            style={{
+                                              backgroundColor: 'var(--income-soft)',
+                                              color: 'var(--income)',
+                                            }}
+                                            title="Marcar como Pago (pode manter ou alterar o valor realizado)"
+                                          >
+                                            <CheckCircle2 size={12} /> Realizar
+                                          </button>
+
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setEditingPlannedTxId(tx.id);
+                                              setEditPlannedDesc(tx.description);
+                                              setEditPlannedAmt(tx.amount.toFixed(2).replace('.', ','));
+                                            }}
+                                            className="p-1.5 rounded-lg hover:bg-[var(--bg-card)] cursor-pointer"
+                                            style={{ color: 'var(--text-muted)' }}
+                                            title="Editar previsto"
+                                          >
+                                            <Pencil size={12} />
+                                          </button>
+
+                                          <button
+                                            type="button"
+                                            onClick={() => deleteTransaction(tx.id)}
+                                            className="p-1.5 rounded-lg hover:bg-[var(--bg-card)] cursor-pointer"
+                                            style={{ color: 'var(--text-muted)' }}
+                                            title="Excluir previsto"
+                                          >
+                                            <Trash2 size={12} />
+                                          </button>
+                                        </div>
+                                      </div>
+                                    )}
+
+                                    {/* Realize inline bar: confirm same or different actual value */}
+                                    {isRealizing && (
+                                      <div
+                                        className="pt-2 border-t flex flex-wrap items-center justify-between gap-2"
+                                        style={{ borderColor: 'var(--border-subtle)' }}
+                                      >
+                                        <span className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                                          Valor realmente pago (pode manter o previsto ou informar outro valor):
+                                        </span>
+                                        <div className="flex items-center gap-1.5">
+                                          <input
+                                            type="text"
+                                            autoFocus
+                                            value={realizeAmountInput}
+                                            onChange={(e) => setRealizeAmountInput(e.target.value)}
+                                            onKeyDown={(e) => {
+                                              if (e.key === 'Enter') handleConfirmRealize(tx);
+                                              else if (e.key === 'Escape') setRealizingTxId(null);
+                                            }}
+                                            className="viora-input w-28 px-2.5 py-1 text-xs tabular-nums"
+                                          />
+                                          <button
+                                            type="button"
+                                            onClick={() => handleConfirmRealize(tx)}
+                                            className="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-white cursor-pointer"
+                                            style={{ backgroundColor: 'var(--income)' }}
+                                          >
+                                            Confirmar Pago
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => setRealizingTxId(null)}
+                                            className="p-1 rounded hover:bg-[var(--bg-card)] cursor-pointer"
+                                            style={{ color: 'var(--text-muted)' }}
+                                          >
+                                            <X size={12} />
+                                          </button>
+                                        </div>
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* 2. Já Realizados (Pagos) */}
+                        <div className="space-y-2">
+                          <div
+                            className="flex items-center gap-1.5 text-[11px] font-semibold"
+                            style={{ color: 'var(--income)' }}
+                          >
+                            <CheckCircle2 size={13} />
+                            <span>Já Realizados / Pagos ({paidTxs.length})</span>
+                          </div>
+
+                          {paidTxs.length === 0 ? (
+                            <p className="text-[11px] pl-1" style={{ color: 'var(--text-muted)' }}>
+                              Nenhuma despesa paga nesta categoria neste mês ainda.
+                            </p>
+                          ) : (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                              {paidTxs.map((tx) => {
+                                const hasDiff =
+                                  tx.plannedAmount !== undefined &&
+                                  Math.abs(tx.plannedAmount - tx.amount) > 0.01;
+                                const diffVal = hasDiff ? tx.amount - (tx.plannedAmount ?? 0) : 0;
+
+                                return (
+                                  <div
+                                    key={tx.id}
+                                    className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl"
+                                    style={{ backgroundColor: 'var(--bg-muted)' }}
+                                  >
+                                    <div className="min-w-0">
+                                      <div className="font-medium truncate">{tx.description}</div>
+                                      <div className="text-[10.5px] flex flex-wrap items-center gap-1.5" style={{ color: 'var(--text-muted)' }}>
+                                        <span>{formatShortDateBR(tx.date)}</span>
+                                        {hasDiff && (
+                                          <span
+                                            className="px-1.5 py-0.2 rounded text-[10px] font-medium"
+                                            style={{
+                                              backgroundColor:
+                                                diffVal > 0 ? 'var(--expense-soft)' : 'var(--income-soft)',
+                                              color: diffVal > 0 ? 'var(--expense)' : 'var(--income)',
+                                            }}
+                                          >
+                                            Previsto {formatBRL(tx.plannedAmount!, privacyMode)} ({diffVal > 0 ? '+' : ''}
+                                            {formatBRL(diffVal, privacyMode)})
+                                          </span>
+                                        )}
+                                      </div>
+                                    </div>
+                                    <div className="flex items-center gap-1.5 shrink-0">
+                                      <span className="font-semibold tabular-nums">
+                                        {formatBRL(tx.amount, privacyMode)}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => toggleTransactionStatus(tx.id)}
+                                        className="p-1 rounded-lg hover:bg-[var(--bg-card)] cursor-pointer"
+                                        style={{ color: 'var(--text-muted)' }}
+                                        title="Voltar para Pendente"
+                                      >
+                                        <Undo2 size={11} />
+                                      </button>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              }
+            )}
           </div>
         </div>
       )}
@@ -594,6 +1079,125 @@ export const PlanningPage: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Portal Modal: Novo Gasto Previsto */}
+      {showPlannedModal &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in"
+            onClick={() => setShowPlannedModal(false)}
+          >
+            <form
+              onSubmit={handleSaveNewPlanned}
+              onClick={(e) => e.stopPropagation()}
+              className="viora-card w-full max-w-md p-5 space-y-4 shadow-2xl"
+              style={{ backgroundColor: 'var(--bg-card)' }}
+            >
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="text-sm font-bold">Novo Gasto Previsto</h3>
+                  <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                    Fica como Pendente até você realizar (podendo confirmar ou alterar o valor pago).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowPlannedModal(false)}
+                  className="p-1.5 rounded-lg hover:bg-[var(--bg-muted)] cursor-pointer"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-[11px] font-medium mb-1" style={{ color: 'var(--text-secondary)' }}>
+                    Categoria
+                  </label>
+                  <VioraSelect
+                    value={plannedCategoryId}
+                    onChange={(v) => setPlannedCategoryId(v)}
+                    options={expenseCategories.map((c) => ({
+                      value: c.id,
+                      label: c.name,
+                      dotColor: c.color,
+                    }))}
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-medium mb-1" style={{ color: 'var(--text-secondary)' }}>
+                    Descrição do gasto previsto
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    autoFocus
+                    value={plannedDesc}
+                    onChange={(e) => setPlannedDesc(e.target.value)}
+                    placeholder="Ex: Conta de luz, Supermercado, Internet..."
+                    className="viora-input w-full px-3 py-2 text-xs"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-medium mb-1" style={{ color: 'var(--text-secondary)' }}>
+                      Valor previsto (R$)
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={plannedAmountInput}
+                      onChange={(e) => setPlannedAmountInput(e.target.value)}
+                      placeholder="Ex: 150,00"
+                      className="viora-input w-full px-3 py-2 text-xs tabular-nums"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-medium mb-1" style={{ color: 'var(--text-secondary)' }}>
+                      Data prevista
+                    </label>
+                    <VioraDatePicker value={plannedDate} onChange={setPlannedDate} />
+                  </div>
+                </div>
+
+                <label className="flex items-center gap-2 text-[11px] cursor-pointer select-none pt-1">
+                  <input
+                    type="checkbox"
+                    checked={plannedAddToCategoryBudget}
+                    onChange={(e) => setPlannedAddToCategoryBudget(e.target.checked)}
+                    className="accent-violet-500 rounded cursor-pointer"
+                  />
+                  <span style={{ color: 'var(--text-secondary)' }}>
+                    Somar automaticamente ao <strong>Previsto</strong> desta categoria
+                  </span>
+                </label>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowPlannedModal(false)}
+                  className="px-3.5 py-2 rounded-xl text-xs font-medium hover:bg-[var(--bg-muted)] cursor-pointer"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-xl text-xs font-semibold text-white cursor-pointer"
+                  style={{ backgroundColor: 'var(--accent-primary)' }}
+                >
+                  Salvar previsto
+                </button>
+              </div>
+            </form>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

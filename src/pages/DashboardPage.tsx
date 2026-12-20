@@ -260,18 +260,18 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
     return { domain: [yMin, yMax] as [number, number], ticks };
   }, [cashflowData]);
 
-  // Previsto x Realizado by expense categories (respects category filter)
+  // Previsto x Realizado by expense categories (Realizado = despesas PAGAS; respects category filter)
   const budgetComparisonData = useMemo(() => {
     const expenseCats = categories.filter((c) => c.type === 'expense');
     const allRows = expenseCats.map((cat) => {
       const realized = filteredTransactions
-        .filter((t) => t.type === 'expense' && t.categoryId === cat.id)
+        .filter((t) => t.type === 'expense' && t.status === 'completed' && t.categoryId === cat.id)
         .reduce((s, t) => s + t.amount, 0);
       return {
         id: cat.id,
         name: cat.name.length > 12 ? cat.name.slice(0, 12) + '…' : cat.name,
         Previsto: Math.round((cat.monthlyBudget ?? 0) * 100) / 100,
-        Realizado: Math.round(realized),
+        Realizado: Math.round(realized * 100) / 100,
       };
     });
 
@@ -1086,7 +1086,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
                     ? period === 'next_3_months'
                       ? 'Projeção de receitas e despesas dos próximos meses'
                       : 'Receitas e despesas dos últimos 6 meses'
-                    : 'Comparação com o limite mensal configurado'}
+                    : 'Previsto por categoria × Realizado (despesas pagas)'}
                 </p>
               </div>
 
