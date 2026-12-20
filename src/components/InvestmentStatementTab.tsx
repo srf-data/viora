@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Check, Landmark, Loader2, Pencil, RefreshCw, Trash2, X } from 'lucide-react';
 import { useFinance } from '../store/financeStore';
 import { InvestmentMovementType } from '../types/finance';
@@ -56,6 +57,13 @@ export const InvestmentStatementTab: React.FC<InvestmentStatementTabProps> = ({
 
   // Inline edit state for Total table
   const [editingAssetId, setEditingAssetId] = useState<string | null>(null);
+  const [hoverTip, setHoverTip] = useState<{ text: string; x: number; y: number } | null>(null);
+
+  const showTip = (text: string, e: React.MouseEvent<HTMLElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    setHoverTip({ text, x: rect.left + rect.width / 2, y: rect.top - 8 });
+  };
+  const hideTip = () => setHoverTip(null);
   const [editTicker, setEditTicker] = useState('');
   const [editBroker, setEditBroker] = useState('');
   const [editSector, setEditSector] = useState('');
@@ -312,7 +320,7 @@ export const InvestmentStatementTab: React.FC<InvestmentStatementTabProps> = ({
                     className="border-b last:border-none hover:bg-[var(--bg-hover)]/40"
                     style={{ borderColor: 'var(--border-subtle)' }}
                   >
-                    <td className="py-2.5 pr-3">
+                    <td className="py-2.5 pr-3 max-w-[135px]">
                       {isEditing ? (
                         <input
                           type="text"
@@ -322,11 +330,17 @@ export const InvestmentStatementTab: React.FC<InvestmentStatementTabProps> = ({
                           placeholder="Nome do ativo"
                         />
                       ) : (
-                        <span className="font-semibold">{asset.ticker}</span>
+                        <span
+                          className="font-semibold block truncate cursor-default"
+                          onMouseEnter={(e) => showTip(asset.ticker, e)}
+                          onMouseLeave={hideTip}
+                        >
+                          {asset.ticker}
+                        </span>
                       )}
                     </td>
 
-                    <td className="py-2.5 px-2" style={{ color: 'var(--text-secondary)' }}>
+                    <td className="py-2.5 px-2 max-w-[140px]" style={{ color: 'var(--text-secondary)' }}>
                       {isEditing ? (
                         <div className="flex items-center gap-1">
                           <input
@@ -345,10 +359,18 @@ export const InvestmentStatementTab: React.FC<InvestmentStatementTabProps> = ({
                           />
                         </div>
                       ) : (
-                        <span>
-                          {asset.broker || '—'}
-                          {asset.sector ? ` • ${asset.sector}` : ''}
-                        </span>
+                        (() => {
+                          const fullLabel = `${asset.broker || '—'}${asset.sector ? ` • ${asset.sector}` : ''}`;
+                          return (
+                            <span
+                              className="block truncate cursor-default"
+                              onMouseEnter={(e) => showTip(fullLabel, e)}
+                              onMouseLeave={hideTip}
+                            >
+                              {fullLabel}
+                            </span>
+                          );
+                        })()
                       )}
                     </td>
 
@@ -914,6 +936,24 @@ export const InvestmentStatementTab: React.FC<InvestmentStatementTabProps> = ({
           )}
         </div>
       </div>
+
+      {hoverTip &&
+        createPortal(
+          <div
+            className="fixed z-[120] pointer-events-none px-2.5 py-1.5 rounded-lg border text-[11px] font-medium shadow-xl whitespace-nowrap"
+            style={{
+              left: hoverTip.x,
+              top: hoverTip.y,
+              transform: 'translate(-50%, -100%)',
+              backgroundColor: 'var(--bg-card)',
+              borderColor: 'var(--border-strong)',
+              color: 'var(--text-primary)',
+            }}
+          >
+            {hoverTip.text}
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

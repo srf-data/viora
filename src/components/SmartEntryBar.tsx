@@ -53,8 +53,10 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
     cards,
     categories,
     transactions,
+    investments,
     addTransaction,
     addTransactionsBatch,
+    addInvestmentMovement,
     addCategory,
     updateCategoryBudget,
     savedPlaces,
@@ -153,6 +155,8 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
   }, [preferredCardId, mCardId]);
   const [mInstallments, setMInstallments] = useState(1);
   const [mRecurring, setMRecurring] = useState(false);
+  const [mInvestmentId, setMInvestmentId] = useState('');
+  const [mInvMovementType, setMInvMovementType] = useState<'resgate' | 'aporte' | 'rendimento'>('resgate');
   const [mMerchant, setMMerchant] = useState('');
   const [mNotes, setMNotes] = useState('');
   const [mTags, setMTags] = useState('');
@@ -396,7 +400,10 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
     e.preventDefault();
     setMError(null);
     const numeric = parseAmountInput(mAmount);
-    if (!mDesc.trim()) {
+    const isLinkedInvestment =
+      mType === 'income' && mCategoryId === 'cat_rec_passiva' && Boolean(mInvestmentId);
+
+    if (!isLinkedInvestment && !mDesc.trim()) {
       setMError('Informe uma descrição para a movimentação.');
       return;
     }
@@ -404,6 +411,35 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
       setMError('Informe um valor numérico válido maior que zero (ex: 150,00).');
       return;
     }
+
+    if (isLinkedInvestment) {
+      addInvestmentMovement(
+        mInvestmentId,
+        {
+          type: mInvMovementType,
+          amount: numeric,
+          date: mDate,
+          note: mNotes.trim() || undefined,
+        },
+        {
+          syncAccountId: mAccountId || accounts[0]?.id,
+          customDescription: mDesc.trim() || undefined,
+        }
+      );
+      setMDesc('');
+      setMAmount('');
+      setMNotes('');
+      setMInvestmentId('');
+      onClose?.();
+      return;
+    }
+
+    const safeMethod: PaymentMethod =
+      mType === 'transfer'
+        ? 'transfer'
+        : mType === 'income' && (mMethod === 'credit' || mMethod === 'debit' || mMethod === 'boleto')
+        ? 'pix'
+        : mMethod;
 
     addTransaction(
       {
@@ -416,8 +452,8 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
             : mCategoryId,
         subcategory: mSubcategory || undefined,
         date: mDate,
-        status: 'completed',
-        paymentMethod: mType === 'transfer' ? 'transfer' : mMethod,
+        status: mType === 'expense' && safeMethod === 'credit' ? 'pending' : 'completed',
+        paymentMethod: safeMethod,
         accountId: mAccountId || accounts[0]?.id,
         toAccountId: mType === 'transfer' ? mToAccountId : undefined,
         cardId: mMethod === 'credit' && mType === 'expense' ? mCardId || cards[0]?.id : undefined,
@@ -1086,8 +1122,18 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
                 onClick={() => {
                   const next = t.id as TransactionType;
                   setMType(next);
-                  if (next === 'income') setMCategoryId('cat_rec_ativa');
-                  else if (next === 'expense') setMCategoryId('cat_alimentacao');
+                  if (next === 'income') {
+                    setMCategoryId('cat_rec_ativa');
+                    if (mMethod === 'credit' || mMethod === 'debit' || mMethod === 'boleto') {
+                      setMMethod('pix');
+                    }
+                  } else if (next === 'expense') {
+                    setMCategoryId('cat_alimentacao');
+                    setMMethod(preferredCardId ? 'credit' : 'pix');
+                    setMInvestmentId('');
+                  } else {
+                    setMInvestmentId('');
+                  }
                 }}
                 className="py-1.5 text-xs font-medium rounded-lg transition-all cursor-pointer"
                 style={{
@@ -1107,10 +1153,14 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
               </label>
               <input
                 type="text"
-                required
+                required={!(mType === 'income' && mCategoryId === 'cat_rec_passiva' && Boolean(mInvestmentId))}
                 value={mDesc}
                 onChange={(e) => setMDesc(e.target.value)}
-                placeholder="Ex: Supermercado, Salário, Fatura Itaú"
+                placeholder={
+                  mType === 'income' && mCategoryId === 'cat_rec_passiva' && mInvestmentId
+                    ? 'Opcional (gera automaticamente pelo ativo)'
+                    : 'Ex: Supermercado, Salário, Fatura Itaú'
+                }
                 className="viora-input w-full px-3 py-2 text-sm"
               />
             </div>
@@ -1202,6 +1252,7 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
                     onChange={(val) => {
                       setMCategoryId(val);
                       setMSubcategory('');
+                      if (val !== 'cat_rec_passiva') setMInvestmentId('');
                     }}
                     options={filteredCategories.map((c) => ({
                       value: c.id,
@@ -1214,27 +1265,102 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
             )}
           </div>
 
+          {/* Linked Investment Selector when Receita Passiva is chosen */}
+          {mType === 'income' && mCategoryId === 'cat_rec_passiva' && (
+            <div
+              className="p-3.5 rounded-2xl border space-y-3"
+              style={{ backgroundColor: 'var(--bg-muted)', borderColor: 'var(--border-subtle)' }}
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                    Ativo / Investimento cadastrado
+                  </label>
+                  <VioraSelect
+                    value={mInvestmentId}
+                    onChange={setMInvestmentId}
+                    options={[
+                      { value: '', label: 'Nenhum (lançamento avulso)' },
+                      ...investments.map((inv) => ({
+                        value: inv.id,
+                        label: `${inv.ticker}${inv.broker ? ` • ${inv.broker}` : ''} (${formatBRL(inv.quantity * inv.currentPrice, privacyMode)})`,
+                      })),
+                    ]}
+                  />
+                </div>
+
+                {mInvestmentId && (
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                      Movimentação no ativo
+                    </label>
+                    <div className="grid grid-cols-3 gap-1 p-1 rounded-xl" style={{ backgroundColor: 'var(--bg-card)' }}>
+                      {[
+                        { id: 'resgate', label: 'Saída / Resgate' },
+                        { id: 'aporte', label: 'Entrada / Aporte' },
+                        { id: 'rendimento', label: 'Rendimento' },
+                      ].map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setMInvMovementType(opt.id as 'resgate' | 'aporte' | 'rendimento')}
+                          className="py-1.5 px-1.5 text-[10.5px] font-semibold rounded-lg transition-all cursor-pointer truncate"
+                          style={{
+                            backgroundColor:
+                              mInvMovementType === opt.id ? 'var(--accent-primary)' : 'transparent',
+                            color: mInvMovementType === opt.id ? '#fff' : 'var(--text-secondary)',
+                          }}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {mInvestmentId && (
+                <p className="text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+                  {mInvMovementType === 'resgate'
+                    ? 'Debita do investimento selecionado e lança como Receita Passiva na conta.'
+                    : mInvMovementType === 'aporte'
+                    ? 'Soma como Entrada (aporte) no investimento selecionado e registra saída da conta.'
+                    : 'Soma como Rendimento no investimento selecionado e registra como Receita Passiva.'}
+                </p>
+              )}
+            </div>
+          )}
+
           {/* Subcategory & Payment Method */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            {activeCategoryObj && activeCategoryObj.subcategories.length > 0 && mType !== 'transfer' && (
-              <div className="space-y-1">
-                <label className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
-                  Subcategoria
-                </label>
-                <VioraSelect
-                  value={mSubcategory}
-                  onChange={setMSubcategory}
-                  options={[
-                    { value: '', label: 'Opcional' },
-                    ...activeCategoryObj.subcategories.map((sub) => ({ value: sub, label: sub })),
-                  ]}
-                />
-              </div>
-            )}
+            {activeCategoryObj &&
+              activeCategoryObj.subcategories.length > 0 &&
+              mType !== 'transfer' &&
+              !(mType === 'income' && mCategoryId === 'cat_rec_passiva' && mInvestmentId) && (
+                <div className="space-y-1">
+                  <label className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                    Subcategoria
+                  </label>
+                  <VioraSelect
+                    value={mSubcategory}
+                    onChange={setMSubcategory}
+                    options={[
+                      { value: '', label: 'Opcional' },
+                      ...activeCategoryObj.subcategories.map((sub) => ({ value: sub, label: sub })),
+                    ]}
+                  />
+                </div>
+              )}
 
             <div className="space-y-1">
               <label className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
-                {mType === 'transfer' ? 'Conta de origem' : 'Conta'}
+                {mType === 'transfer'
+                  ? 'Conta de origem'
+                  : mType === 'income' && mInvestmentId && mInvMovementType === 'aporte'
+                  ? 'Conta de origem'
+                  : mType === 'income'
+                  ? 'Conta de destino'
+                  : 'Conta'}
               </label>
               <VioraSelect
                 value={mAccountId}
@@ -1257,19 +1383,31 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
             ) : (
               <div className="space-y-1">
                 <label className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
-                  Forma de pagamento
+                  {mType === 'income' ? 'Forma de recebimento' : 'Forma de pagamento'}
                 </label>
                 <VioraSelect
-                  value={mMethod}
+                  value={
+                    mType === 'income' && (mMethod === 'credit' || mMethod === 'debit' || mMethod === 'boleto')
+                      ? 'pix'
+                      : mMethod
+                  }
                   onChange={(v) => setMMethod(v as PaymentMethod)}
-                  options={[
-                    { value: 'credit', label: 'Cartão de Crédito' },
-                    { value: 'debit', label: 'Cartão de Débito' },
-                    { value: 'pix', label: 'Pix' },
-                    { value: 'boleto', label: 'Boleto' },
-                    { value: 'transfer', label: 'Transferência' },
-                    { value: 'cash', label: 'Dinheiro' },
-                  ]}
+                  options={
+                    mType === 'income'
+                      ? [
+                          { value: 'pix', label: 'Pix' },
+                          { value: 'transfer', label: 'Transferência / TED' },
+                          { value: 'cash', label: 'Dinheiro' },
+                        ]
+                      : [
+                          { value: 'credit', label: 'Cartão de Crédito' },
+                          { value: 'debit', label: 'Cartão de Débito' },
+                          { value: 'pix', label: 'Pix' },
+                          { value: 'boleto', label: 'Boleto' },
+                          { value: 'transfer', label: 'Transferência' },
+                          { value: 'cash', label: 'Dinheiro' },
+                        ]
+                  }
                 />
               </div>
             )}
@@ -1307,14 +1445,16 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
           )}
 
           {/* Optional metadata */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <input
-              type="text"
-              value={mMerchant}
-              onChange={(e) => setMMerchant(e.target.value)}
-              placeholder="Estabelecimento (opcional)"
-              className="viora-input px-3 py-2 text-xs"
-            />
+          <div className={`grid grid-cols-1 ${mType === 'income' && mInvestmentId ? 'sm:grid-cols-2' : 'sm:grid-cols-3'} gap-3`}>
+            {!(mType === 'income' && mInvestmentId) && (
+              <input
+                type="text"
+                value={mMerchant}
+                onChange={(e) => setMMerchant(e.target.value)}
+                placeholder="Estabelecimento (opcional)"
+                className="viora-input px-3 py-2 text-xs"
+              />
+            )}
             <input
               type="text"
               value={mTags}

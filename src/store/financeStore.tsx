@@ -127,7 +127,7 @@ interface FinanceContextValue {
   addInvestmentMovement: (
     id: string,
     movement: Omit<InvestmentMovement, 'id'>,
-    options?: { syncAccountId?: string }
+    options?: { syncAccountId?: string; customDescription?: string }
   ) => void;
   updateInvestmentMovement: (
     id: string,
@@ -875,7 +875,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const addInvestmentMovement = (
     id: string,
     movement: Omit<InvestmentMovement, 'id'>,
-    options?: { syncAccountId?: string }
+    options?: { syncAccountId?: string; customDescription?: string }
   ) => {
     const asset = (data.investments ?? []).find((a) => a.id === id);
     if (!asset || movement.amount <= 0) return;
@@ -888,11 +888,12 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
 
     const syncAccId = options?.syncAccountId;
+    const customDesc = options?.customDescription?.trim();
     let linkedTx: Transaction | null = null;
     if (syncAccId && movement.type === 'resgate') {
       linkedTx = {
         id: generateId('tx'),
-        description: `Resgate — ${asset.ticker}`,
+        description: customDesc || `Resgate — ${asset.ticker}`,
         amount: cleanAmount,
         type: 'income',
         categoryId: 'cat_rec_passiva',
@@ -908,7 +909,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     } else if (syncAccId && movement.type === 'aporte') {
       linkedTx = {
         id: generateId('tx'),
-        description: `Aporte — ${asset.ticker}`,
+        description: customDesc || `Aporte — ${asset.ticker}`,
         amount: cleanAmount,
         type: 'transfer',
         categoryId: 'cat_outros',
@@ -919,6 +920,22 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         accountId: syncAccId,
         tags: ['aporte', 'investimento'],
         notes: movement.note || `Entrada em ${asset.ticker}`,
+        createdAt: new Date().toISOString(),
+      };
+    } else if (syncAccId && movement.type === 'rendimento') {
+      linkedTx = {
+        id: generateId('tx'),
+        description: customDesc || `Rendimento — ${asset.ticker}`,
+        amount: cleanAmount,
+        type: 'income',
+        categoryId: 'cat_rec_passiva',
+        subcategory: 'Rendimentos Renda Fixa',
+        date: movement.date,
+        status: 'completed',
+        paymentMethod: 'transfer',
+        accountId: syncAccId,
+        tags: ['rendimento', 'investimento'],
+        notes: movement.note || `Rendimento de ${asset.ticker}`,
         createdAt: new Date().toISOString(),
       };
     }
