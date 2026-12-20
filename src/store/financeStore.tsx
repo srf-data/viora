@@ -45,6 +45,7 @@ interface PersistedUserData {
   transactions: Transaction[];
   goals: FinancialGoal[];
   savingsTargetPct?: number;
+  monthlyBudgetOverride?: number;
   investments?: InvestmentAsset[];
   stockTrades?: StockTrade[];
   optionTrades?: OptionTrade[];
@@ -116,6 +117,8 @@ interface FinanceContextValue {
 
   savingsTargetPct: number;
   setSavingsTargetPct: (pct: number) => void;
+  monthlyBudgetOverride?: number;
+  setMonthlyBudgetOverride: (val: number | undefined) => void;
 
   investments: InvestmentAsset[];
   addInvestment: (asset: Omit<InvestmentAsset, 'id'>) => void;
@@ -317,6 +320,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
             transactions: parsed.transactions ?? [],
             goals: parsed.goals ?? [],
             savingsTargetPct: parsed.savingsTargetPct,
+            monthlyBudgetOverride: parsed.monthlyBudgetOverride,
             investments: parsed.investments ?? (user.isDemo ? DEMO_INVESTMENTS : []),
             stockTrades: parsed.stockTrades ?? (user.isDemo ? DEMO_STOCK_TRADES : []),
             optionTrades: parsed.optionTrades ?? (user.isDemo ? DEMO_OPTION_TRADES : []),
@@ -355,6 +359,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
               transactions: parsed.transactions ?? [],
               goals: parsed.goals ?? [],
               savingsTargetPct: parsed.savingsTargetPct,
+              monthlyBudgetOverride: parsed.monthlyBudgetOverride,
               investments: parsed.investments ?? [],
               stockTrades: parsed.stockTrades ?? [],
               optionTrades: parsed.optionTrades ?? [],
@@ -733,6 +738,17 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const savingsTargetPct = data.savingsTargetPct ?? 30;
   const setSavingsTargetPct = (pct: number) => {
     setData((prev) => ({ ...prev, savingsTargetPct: Math.min(90, Math.max(5, pct)) }));
+  };
+
+  const monthlyBudgetOverride = data.monthlyBudgetOverride;
+  const setMonthlyBudgetOverride = (val: number | undefined) => {
+    const clean = val !== undefined && val > 0 ? Math.round(val * 100) / 100 : undefined;
+    setData((prev) => ({ ...prev, monthlyBudgetOverride: clean }));
+    showToast(
+      clean !== undefined
+        ? `Orçamento mensal atualizado para ${clean.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}.`
+        : 'Orçamento mensal voltou a acompanhar o salário automaticamente.'
+    );
   };
 
   const investments = data.investments ?? [];
@@ -1624,6 +1640,8 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         addGoalEntry,
         savingsTargetPct,
         setSavingsTargetPct,
+        monthlyBudgetOverride: data.monthlyBudgetOverride,
+        setMonthlyBudgetOverride,
         investments,
         addInvestment,
         updateInvestmentPrice,

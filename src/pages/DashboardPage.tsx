@@ -80,6 +80,8 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
     totalNetWorth,
     getAccountBalance,
     reconcileAccountBalance,
+    monthlyBudgetOverride,
+    setMonthlyBudgetOverride,
     getCardCurrentInvoice,
     payCardInvoice,
     toggleTransactionStatus,
@@ -99,6 +101,8 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
   const [aiInsightsError, setAiInsightsError] = useState<string | null>(null);
   const [editingBalance, setEditingBalance] = useState(false);
   const [balanceInput, setBalanceInput] = useState('');
+  const [editingBudget, setEditingBudget] = useState(false);
+  const [budgetInput, setBudgetInput] = useState('');
 
   const now = new Date();
   const currentYM = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
@@ -171,6 +175,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
   // Core KPIs (strictly excluding transfers & invoice payments to prevent double counting)
   const kpis = useMemo(() => {
     let income = 0;
+    let salaryIncome = 0;
     let passiveIncome = 0;
     let expense = 0;
 
@@ -178,6 +183,13 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
       if (tx.type === 'income') {
         income += tx.amount;
         if (tx.categoryId === 'cat_rec_passiva') passiveIncome += tx.amount;
+        const label = `${tx.description} ${tx.subcategory ?? ''}`
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .toLowerCase();
+        if (label.includes('salario')) {
+          salaryIncome += tx.amount;
+        }
       } else if (tx.type === 'expense') {
         expense += tx.amount;
       }
@@ -186,12 +198,16 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
     const savings = income - expense;
     const savingsRate = income > 0 ? (savings / income) * 100 : 0;
     const independencePct = expense > 0 ? (passiveIncome / expense) * 100 : 0;
-    const totalBudget = categories
-      .filter((c) => c.type === 'expense')
-      .reduce((s, c) => s + (c.monthlyBudget ?? 0), 0);
 
-    return { income, passiveIncome, expense, savings, savingsRate, independencePct, totalBudget };
-  }, [filteredTransactions, categories]);
+    // Default Monthly Budget = Salary (falls back to total period income if no "Salário" entry exists)
+    const salaryBase = salaryIncome > 0 ? salaryIncome : income;
+    const totalBudget =
+      monthlyBudgetOverride !== undefined && monthlyBudgetOverride > 0
+        ? monthlyBudgetOverride
+        : salaryBase;
+
+    return { income, salaryBase, passiveIncome, expense, savings, savingsRate, independencePct, totalBudget };
+  }, [filteredTransactions, monthlyBudgetOverride]);
 
   // Monthly cashflow chart (respects card, account, category, and future period filter)
   const cashflowData = useMemo(() => {
@@ -710,15 +726,103 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
           {/* Projection until next paycheck + Monthly Budget bar */}
           <div className="viora-card p-4 space-y-3">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold">Orçamento Mensal</span>
-              <span className="text-xs font-semibold tabular-nums" style={{ color: 'var(--accent-secondary)' }}>
+              <div className="flex items-center gap-1.5">
+                <span className="text-[11px] font-semibold whitespace-nowrap">Orçamento Mensal</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingBudget((v) => !v);
+                    setBudgetInput(String(kpis.totalBudget.toFixed(2)).replace('.', ','));
+                  }}
+                  className="p-0.5 rounded-md hover:bg-[var(--bg-muted)] cursor-pointer transition-colors shrink-0"
+                  style={{ color: 'var(--text-muted)' }}
+                  title="Editar orçamento mensal (por padrão acompanha o salário)"
+                >
+                  <Pencil size={10} />
+                </button>
+              </div>
+              <span className="text-[11px] font-semibold tabular-nums whitespace-nowrap" style={{ color: 'var(--accent-secondary)' }}>
                 {kpis.totalBudget > 0 ? `${Math.min(100, Math.round((kpis.expense / kpis.totalBudget) * 100))}%` : '—'}
               </span>
             </div>
-            <div className="text-xs tabular-nums" style={{ color: 'var(--text-secondary)' }}>
-              <strong style={{ color: 'var(--text-primary)' }}>{formatBRL(kpis.expense, privacyMode)}</strong>{' '}
-              de {formatBRL(kpis.totalBudget, privacyMode)}
+            <div className="text-[11px] tabular-nums flex items-center justify-between gap-1.5" style={{ color: 'var(--text-secondary)' }}>
+              <span className="whitespace-nowrap">
+                <strong style={{ color: 'var(--text-primary)' }}>{formatBRL(kpis.expense, privacyMode)}</strong>{' '}
+                de {formatBRL(kpis.totalBudget, privacyMode)}
+              </span>
+              <span className="text-[10px] whitespace-nowrap shrink-0" style={{ color: 'var(--text-muted)' }}>
+                {monthlyBudgetOverride ? 'Personalizado' : 'Salário'}
+              </span>
             </div>
+
+            {editingBudget && (
+              <div
+                className="p-2.5 rounded-xl border space-y-2 animate-fade-up"
+                style={{ backgroundColor: 'var(--bg-muted)', borderColor: 'var(--border-subtle)' }}
+              >
+                <p className="text-[10.5px] leading-snug" style={{ color: 'var(--text-muted)' }}>
+                  Defina seu teto de orçamento mensal ou clique em <strong>Usar salário</strong> ({formatBRL(kpis.salaryBase, privacyMode)}).
+                </p>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    autoFocus
+                    value={budgetInput}
+                    onChange={(e) => setBudgetInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        const c = budgetInput.replace(/[R$\s]/g, '').trim();
+                        const val = c.includes(',') && c.includes('.')
+                          ? parseFloat(c.replace(/\./g, '').replace(',', '.')) || 0
+                          : parseFloat(c.replace(',', '.')) || 0;
+                        setMonthlyBudgetOverride(val > 0 ? val : undefined);
+                        setEditingBudget(false);
+                      } else if (e.key === 'Escape') {
+                        setEditingBudget(false);
+                      }
+                    }}
+                    placeholder="Ex: 2715,14"
+                    className="viora-input flex-1 px-2 py-1 text-xs tabular-nums"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const c = budgetInput.replace(/[R$\s]/g, '').trim();
+                      const val = c.includes(',') && c.includes('.')
+                        ? parseFloat(c.replace(/\./g, '').replace(',', '.')) || 0
+                        : parseFloat(c.replace(',', '.')) || 0;
+                      setMonthlyBudgetOverride(val > 0 ? val : undefined);
+                      setEditingBudget(false);
+                    }}
+                    className="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-white cursor-pointer"
+                    style={{ backgroundColor: 'var(--accent-primary)' }}
+                  >
+                    OK
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditingBudget(false)}
+                    className="p-1 rounded hover:bg-[var(--bg-card)] cursor-pointer"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    <X size={12} />
+                  </button>
+                </div>
+                {monthlyBudgetOverride !== undefined && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMonthlyBudgetOverride(undefined);
+                      setEditingBudget(false);
+                    }}
+                    className="text-[10.5px] underline cursor-pointer"
+                    style={{ color: 'var(--accent-secondary)' }}
+                  >
+                    Usar salário automaticamente
+                  </button>
+                )}
+              </div>
+            )}
             <div className="h-2 rounded-full overflow-hidden" style={{ backgroundColor: 'var(--bg-muted)' }}>
               <div
                 className="h-full rounded-full transition-all duration-500"
@@ -731,14 +835,14 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
             </div>
 
             <div
-              className="pt-2.5 border-t space-y-1.5 text-xs"
+              className="pt-2.5 border-t space-y-1.5 text-[11px]"
               style={{ borderColor: 'var(--border-subtle)' }}
             >
-              <div className="flex items-center justify-between gap-2">
-                <span style={{ color: 'var(--text-muted)' }}>Livre após pendentes</span>
-                <div className="flex items-center gap-1.5">
+              <div className="flex items-center justify-between gap-1.5">
+                <span className="whitespace-nowrap" style={{ color: 'var(--text-muted)' }}>Livre após pendentes</span>
+                <div className="flex items-center gap-1 shrink-0">
                   <span
-                    className="font-semibold tabular-nums"
+                    className="font-semibold tabular-nums whitespace-nowrap"
                     style={{ color: projectedUntilPaycheck >= 0 ? 'var(--income)' : 'var(--expense)' }}
                   >
                     {formatBRL(projectedUntilPaycheck, privacyMode)}
@@ -750,11 +854,11 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
                         setEditingBalance((v) => !v);
                         setBalanceInput(String(totalAvailableBalance.toFixed(2)).replace('.', ','));
                       }}
-                      className="p-1 rounded-md hover:bg-[var(--bg-muted)] cursor-pointer transition-colors"
+                      className="p-0.5 rounded-md hover:bg-[var(--bg-muted)] cursor-pointer transition-colors shrink-0"
                       style={{ color: 'var(--text-muted)' }}
                       title="Ajustar saldo real em conta hoje (sem alterar gastos/receitas do mês)"
                     >
-                      <Pencil size={11} />
+                      <Pencil size={10} />
                     </button>
                   )}
                 </div>
@@ -828,11 +932,11 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
                 </div>
               )}
 
-              <div className="flex items-center justify-between">
-                <span style={{ color: 'var(--text-muted)' }}>Patrimônio total</span>
+              <div className="flex items-center justify-between gap-1.5">
+                <span className="whitespace-nowrap" style={{ color: 'var(--text-muted)' }}>Patrimônio total</span>
                 <button
                   onClick={() => setActiveNav('investments')}
-                  className="font-semibold tabular-nums cursor-pointer hover:underline"
+                  className="font-semibold tabular-nums whitespace-nowrap shrink-0 cursor-pointer hover:underline"
                   style={{ color: 'var(--accent-secondary)' }}
                   title={`Contas + Investimentos (${formatBRL(totalInvestmentsValue, privacyMode)})`}
                 >
