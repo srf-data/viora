@@ -227,11 +227,11 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
     const maxExp = Math.max(0, ...cashflowData.map((d) => d.expenseAbs));
     const peak = Math.max(maxInc, maxExp, 100);
 
-    // Choose a clean human step so there are ~4-6 ticks total
-    const rawStep = peak / 2.6;
+    // Choose a clean whole-number step (1, 2, 5, 10 — never 2.5) so ticks are always crisp integers
+    const rawStep = peak / 2.8;
     const magnitude = Math.pow(10, Math.floor(Math.log10(rawStep)));
     const normalized = rawStep / magnitude;
-    const niceMult = normalized <= 1 ? 1 : normalized <= 2 ? 2 : normalized <= 2.5 ? 2.5 : normalized <= 5 ? 5 : 10;
+    const niceMult = normalized <= 1 ? 1 : normalized <= 2.2 ? 2 : normalized <= 5 ? 5 : 10;
     const step = Math.max(100, niceMult * magnitude);
 
     const yMax = Math.max(step, Math.ceil((maxInc * 1.15) / step) * step);
@@ -1031,7 +1031,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
                       tick={{ fill: 'var(--text-muted)', fontSize: 10 }}
                       axisLine={false}
                       tickLine={false}
-                      width={64}
+                      width={72}
                       domain={cashflowYAxis.domain}
                       ticks={cashflowYAxis.ticks}
                       tickFormatter={(v: number) => {
