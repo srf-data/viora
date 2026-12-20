@@ -1,11 +1,11 @@
 import React, { useMemo, useState } from 'react';
-import { Building2, CreditCard, Plus, Trash2 } from 'lucide-react';
+import { Building2, CheckCircle2, CreditCard, Plus, Trash2 } from 'lucide-react';
 import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { useFinance } from '../store/financeStore';
 import { BankCardVisual, BANK_THEMES } from '../components/BankCardVisual';
 import { VioraSelect } from '../components/ui/VioraSelect';
 import { BankInstitution, CardBrand } from '../types/finance';
-import { formatBRL } from '../utils/formatters';
+import { computeCardDueDateISO, formatBRL } from '../utils/formatters';
 
 const INSTITUTIONS: BankInstitution[] = [
   'itau',
@@ -33,6 +33,7 @@ export const CardsAccountsPage: React.FC = () => {
     getAccountBalance,
     getCardCurrentInvoice,
     getCardNextInvoices,
+    payCardInvoice,
     selectedCardId,
     setSelectedCardId,
   } = useFinance();
@@ -318,18 +319,61 @@ export const CardsAccountsPage: React.FC = () => {
                         }}
                       />
                     </div>
-                    <div className="flex justify-between items-center pt-1">
+                    <div className="flex justify-between items-center pt-1 gap-2">
                       <span className="text-[10px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
                         Limite total: {formatBRL(card.limit, privacyMode)}
                       </span>
-                      <button
-                        onClick={() => deleteCard(card.id)}
-                        className="p-1 rounded hover:bg-[var(--bg-muted)] cursor-pointer"
-                        style={{ color: 'var(--text-muted)' }}
-                        title="Remover cartão"
-                      >
-                        <Trash2 size={13} />
-                      </button>
+                      <div className="flex items-center gap-1.5">
+                        {currentInv > 0 ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const todayISO = new Date().toISOString().slice(0, 10);
+                              const dueDate = computeCardDueDateISO(todayISO, card.closingDay, card.dueDay);
+                              const currentDueYM = dueDate.slice(0, 7);
+                              const txIds = transactions
+                                .filter((t) => {
+                                  if (t.cardId !== card.id || t.type !== 'expense' || t.status !== 'pending') return false;
+                                  const txDueYM = computeCardDueDateISO(t.date, card.closingDay, card.dueDay).slice(0, 7);
+                                  return txDueYM === currentDueYM;
+                                })
+                                .map((t) => t.id);
+
+                              payCardInvoice({
+                                cardId: card.id,
+                                cardName: card.name,
+                                dueDate,
+                                amount: currentInv,
+                                linkedAccountId: card.linkedAccountId,
+                                txIds,
+                              });
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10.5px] font-semibold cursor-pointer hover:opacity-90 transition-opacity"
+                            style={{
+                              backgroundColor: 'var(--income-soft)',
+                              color: 'var(--income)',
+                            }}
+                            title="Pagar fatura atual e marcar todos os lançamentos dela como Pago"
+                          >
+                            <CheckCircle2 size={12} /> Pagar fatura
+                          </button>
+                        ) : (
+                          <span
+                            className="text-[10px] font-medium px-2 py-0.5 rounded-md"
+                            style={{ backgroundColor: 'var(--bg-muted)', color: 'var(--text-muted)' }}
+                          >
+                            Em dia
+                          </span>
+                        )}
+                        <button
+                          onClick={() => deleteCard(card.id)}
+                          className="p-1 rounded hover:bg-[var(--bg-muted)] cursor-pointer"
+                          style={{ color: 'var(--text-muted)' }}
+                          title="Remover cartão"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
                     </div>
                   </div>
                 </div>
