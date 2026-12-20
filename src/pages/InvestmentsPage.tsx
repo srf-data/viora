@@ -965,7 +965,7 @@ export const InvestmentsPage: React.FC = () => {
                         />
                       </PieChart>
                     </ResponsiveContainer>
-                    <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+                    <div className="absolute inset-0 z-0 flex flex-col items-center justify-center pointer-events-none">
                       <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
                         Total Carteira
                       </span>

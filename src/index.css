@@ -211,7 +211,14 @@ input[type='number'] {
   border-radius: 10px;
 }
 
-/* Ensure Recharts tooltips are always readable in Dark and Light modes */
+/* Ensure Recharts tooltips are always readable and NEVER covered or clipped in any chart */
+.recharts-wrapper {
+  z-index: 1;
+}
+.recharts-tooltip-wrapper {
+  z-index: 50 !important;
+  pointer-events: none;
+}
 .recharts-default-tooltip {
   background-color: var(--bg-card) !important;
   border-color: var(--border-strong) !important;
