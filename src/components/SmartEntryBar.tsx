@@ -142,7 +142,7 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
   const [mDate, setMDate] = useState(getTodayISO());
   const [mCategoryId, setMCategoryId] = useState('cat_alimentacao');
   const [mSubcategory, setMSubcategory] = useState('');
-  const [mMethod, setMMethod] = useState<PaymentMethod>(preferredCardId ? 'credit' : 'pix');
+  const [mMethod, setMMethod] = useState<PaymentMethod>('credit');
   const [mAccountId, setMAccountId] = useState(accounts[0]?.id ?? '');
   const [mToAccountId, setMToAccountId] = useState(accounts[1]?.id ?? '');
   const [mCardId, setMCardId] = useState(preferredCardId ?? cards[0]?.id ?? '');
@@ -276,6 +276,9 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
 
     const singleBatch: Parameters<typeof addTransactionsBatch>[0] = [];
     for (const item of parsedDrafts) {
+      const isCreditExpense = item.type === 'expense' && item.paymentMethod === 'credit';
+      const resolvedStatus = isCreditExpense ? 'pending' : 'completed';
+
       if (item.installments && item.installments > 1) {
         addTransaction(
           {
@@ -284,7 +287,7 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
             type: item.type,
             categoryId: item.categoryId,
             date: item.date,
-            status: 'completed',
+            status: resolvedStatus,
             paymentMethod: item.paymentMethod,
             accountId: item.accountId ?? accounts[0]?.id,
             cardId: item.cardId,
@@ -303,7 +306,7 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
           type: item.type,
           categoryId: item.categoryId,
           date: item.date,
-          status: 'completed',
+          status: resolvedStatus,
           paymentMethod: item.paymentMethod,
           accountId: item.accountId ?? accounts[0]?.id,
           cardId: item.cardId,

@@ -533,6 +533,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const now = new Date().toISOString();
     const created: Transaction[] = txs.map((t) => ({
       ...t,
+      status: t.type === 'expense' && t.paymentMethod === 'credit' ? 'pending' : t.status,
       id: generateId('tx'),
       createdAt: now,
     }));
