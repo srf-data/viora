@@ -145,3 +145,21 @@ export function getMostFrequentCreditCard(
   }
   return bestId;
 }
+
+/**
+ * Determina o status inicial de uma despesa no cartão de crédito:
+ * - Se o vencimento da fatura correspondente já passou (fatura antiga/paga), nasce como 'completed' (Pago).
+ * - Se o vencimento da fatura ainda é hoje ou futuro (fatura aberta), nasce como 'pending' (Pendente).
+ */
+export function resolveCreditExpenseStatus(
+  txDateISO: string,
+  card?: { closingDay: number; dueDay: number }
+): 'completed' | 'pending' {
+  const todayISO = getTodayISO();
+  if (card) {
+    const dueDateISO = computeCardDueDateISO(txDateISO, card.closingDay, card.dueDay);
+    return dueDateISO < todayISO ? 'completed' : 'pending';
+  }
+  // Sem cartão vinculado: meses anteriores ao mês atual já foram fechados/pagos
+  return txDateISO.slice(0, 7) < todayISO.slice(0, 7) ? 'completed' : 'pending';
+}

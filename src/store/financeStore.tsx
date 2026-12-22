@@ -25,7 +25,12 @@ import {
   DEMO_OPTION_TRADES,
   DEMO_STOCK_TRADES,
 } from '../data/seedData';
-import { addMonthsISO, computeCardDueDateISO, generateId } from '../utils/formatters';
+import {
+  addMonthsISO,
+  computeCardDueDateISO,
+  generateId,
+  resolveCreditExpenseStatus,
+} from '../utils/formatters';
 import {
   computeDailyCdiYieldFromMovements,
   fetchBcbCdiDailySeries,
@@ -488,25 +493,37 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const now = new Date().toISOString();
     const totalInstallments = Math.max(1, Math.min(48, installmentsCount));
     const isCreditExpense = txInput.type === 'expense' && txInput.paymentMethod === 'credit';
-    const initialStatus = isCreditExpense ? 'pending' : txInput.status;
+    const linkedCard = isCreditExpense
+      ? data.cards.find((c) => c.id === txInput.cardId) ??
+        (data.cards.length === 1 ? data.cards[0] : undefined)
+      : undefined;
     const newTxs: Transaction[] = [];
 
     if (totalInstallments > 1) {
       const groupId = generateId('grp');
       const installmentAmount = Math.round((txInput.amount / totalInstallments) * 100) / 100;
       for (let i = 0; i < totalInstallments; i++) {
+        const instDate = addMonthsISO(txInput.date, i);
+        const instStatus = isCreditExpense
+          ? resolveCreditExpenseStatus(instDate, linkedCard)
+          : i === 0
+          ? txInput.status
+          : 'pending';
         newTxs.push({
           ...txInput,
           id: generateId('tx'),
           description: `${txInput.description} (${i + 1}/${totalInstallments})`,
           amount: installmentAmount,
-          date: addMonthsISO(txInput.date, i),
-          status: i === 0 ? initialStatus : 'pending',
+          date: instDate,
+          status: instStatus,
           installment: { current: i + 1, total: totalInstallments, groupId },
           createdAt: now,
         });
       }
     } else {
+      const initialStatus = isCreditExpense
+        ? resolveCreditExpenseStatus(txInput.date, linkedCard)
+        : txInput.status;
       newTxs.push({
         ...txInput,
         status: initialStatus,
@@ -531,12 +548,19 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const addTransactionsBatch = (txs: Array<Omit<Transaction, 'id' | 'createdAt'>>) => {
     if (txs.length === 0) return;
     const now = new Date().toISOString();
-    const created: Transaction[] = txs.map((t) => ({
-      ...t,
-      status: t.type === 'expense' && t.paymentMethod === 'credit' ? 'pending' : t.status,
-      id: generateId('tx'),
-      createdAt: now,
-    }));
+    const created: Transaction[] = txs.map((t) => {
+      const isCreditExpense = t.type === 'expense' && t.paymentMethod === 'credit';
+      const linkedCard = isCreditExpense
+        ? data.cards.find((c) => c.id === t.cardId) ??
+          (data.cards.length === 1 ? data.cards[0] : undefined)
+        : undefined;
+      return {
+        ...t,
+        status: isCreditExpense ? resolveCreditExpenseStatus(t.date, linkedCard) : t.status,
+        id: generateId('tx'),
+        createdAt: now,
+      };
+    });
     setData((prev) => {
       pushUndo(prev.transactions);
       return { ...prev, transactions: [...created, ...prev.transactions] };
