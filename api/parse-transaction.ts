@@ -158,6 +158,7 @@ REGRAS OBRIGATÓRIAS:
 3. Escolha SEMPRE o categoryId exato da lista abaixo (ex: mercado/supermercado/pão/restaurante = cat_alimentacao, uber/táxi/gasolina = cat_transporte, aluguel/luz/internet = cat_moradia).
 4. Data padrão: ${todayISO || new Date().toISOString().slice(0, 10)}. Interprete "hoje", "ontem", "anteontem", "dia X" corretamente.
 5. Para despesas ("expense"): se o usuário NÃO citar explicitamente outra forma de pagamento (como pix, débito, dinheiro ou boleto), use paymentMethod "credit"${defaultCardId ? ` e cardId "${defaultCardId}" (cartão mais usado pelo usuário)` : ''}. Se o usuário citar "débito" (ex: "no débito do nubank" ou "débito"), use paymentMethod "debit" e mantenha o cardId do cartão citado (se houver). Para receitas ("income"), use "pix" ou "transfer" e cardId "".
+6. Se o usuário disser que pagou a fatura (ou parte da fatura / adiantou fatura) de um cartão (ex: "paguei 500 da fatura do nubank", "paguei a fatura do itaú"), use type "invoice_payment", cardId do cartão citado (ou "${defaultCardId}" se não citou) e paymentMethod "pix" (ou a forma citada).
 
 Categorias disponíveis: ${catList}.
 Cartões disponíveis (se o usuário citar um cartão/banco específico use o cardId dele; caso contrário, em despesas no crédito use "${defaultCardId}"): ${cardList}.
@@ -176,7 +177,7 @@ Frase do usuário: "${text.trim()}"`;
             properties: {
               description: { type: Type.STRING, description: 'Descrição curta e limpa da movimentação em português' },
               amount: { type: Type.NUMBER, description: 'Valor numérico positivo em reais' },
-              type: { type: Type.STRING, description: 'income ou expense' },
+              type: { type: Type.STRING, description: 'income, expense ou invoice_payment (pagamento de fatura de cartão)' },
               categoryId: { type: Type.STRING, description: 'ID exato da categoria mais adequada' },
               date: { type: Type.STRING, description: 'Data no formato YYYY-MM-DD' },
               paymentMethod: { type: Type.STRING, description: 'credit, debit, pix, cash, transfer ou boleto' },

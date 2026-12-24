@@ -98,10 +98,13 @@ interface FinanceContextValue {
   payCardInvoice: (params: {
     cardId: string;
     cardName: string;
-    dueDate: string;
+    dueDate?: string;
     amount: number;
     linkedAccountId?: string;
-    txIds: string[];
+    txIds?: string[];
+    date?: string;
+    paymentMethod?: Transaction['paymentMethod'];
+    description?: string;
   }) => void;
 
   addAccount: (acc: Omit<BankAccount, 'id'>) => void;
@@ -629,33 +632,88 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const payCardInvoice = (params: {
     cardId: string;
     cardName: string;
-    dueDate: string;
+    dueDate?: string;
     amount: number;
     linkedAccountId?: string;
-    txIds: string[];
+    txIds?: string[];
+    date?: string;
+    paymentMethod?: Transaction['paymentMethod'];
+    description?: string;
   }) => {
-    const idSet = new Set(params.txIds);
+    const todayISO = new Date().toISOString().slice(0, 10);
+    const card = data.cards.find((c) => c.id === params.cardId);
+    const resolvedDueDate =
+      params.dueDate ||
+      (card ? computeCardDueDateISO(todayISO, card.closingDay, card.dueDay) : todayISO);
+    const targetDueYM = resolvedDueDate.slice(0, 7);
+    const cleanAmount = Math.round(Math.max(0, params.amount) * 100) / 100;
+    if (cleanAmount <= 0) return;
+
+    // Locate pending credit expenses belonging to this invoice
+    const invoicePendingTxs = data.transactions.filter((t) => {
+      if (params.txIds && params.txIds.length > 0) return params.txIds.includes(t.id);
+      if (t.cardId !== params.cardId || t.type !== 'expense' || t.status !== 'pending') return false;
+      if (t.paymentMethod === 'debit') return false;
+      const txDueYM = card
+        ? computeCardDueDateISO(t.date, card.closingDay, card.dueDay).slice(0, 7)
+        : t.date.slice(0, 7);
+      return txDueYM === targetDueYM;
+    });
+
+    const pendingTotal = invoicePendingTxs.reduce((s, t) => s + t.amount, 0);
+    const priorPartialPaid = data.transactions
+      .filter(
+        (t) =>
+          t.type === 'invoice_payment' &&
+          t.status === 'completed' &&
+          t.cardId === params.cardId &&
+          t.tags.includes('fatura_parcial')
+      )
+      .reduce((s, t) => s + t.amount, 0);
+
+    const remainingBefore = Math.max(0, Math.round((pendingTotal - priorPartialPaid) * 100) / 100);
+    const isPartial = remainingBefore > 0 && cleanAmount < remainingBefore - 0.01;
+    const idSet = new Set(invoicePendingTxs.map((t) => t.id));
+
     const paymentTx: Transaction = {
       id: generateId('tx'),
-      description: `Pagamento Fatura ${params.cardName}`,
-      amount: Math.round(Math.max(0, params.amount) * 100) / 100,
+      description:
+        params.description?.trim() ||
+        (isPartial
+          ? `Pagamento Parcial Fatura ${params.cardName}`
+          : `Pagamento Fatura ${params.cardName}`),
+      amount: cleanAmount,
       type: 'invoice_payment',
       categoryId: 'cat_outros',
-      date: new Date().toISOString().slice(0, 10),
+      date: params.date || todayISO,
       status: 'completed',
-      paymentMethod: 'transfer',
-      accountId: params.linkedAccountId || data.accounts[0]?.id,
+      paymentMethod: params.paymentMethod || 'pix',
+      accountId: params.linkedAccountId || card?.linkedAccountId || data.accounts[0]?.id,
       cardId: params.cardId,
-      tags: ['fatura'],
-      notes: `Fatura com vencimento em ${params.dueDate}`,
+      tags: isPartial ? ['fatura', 'fatura_parcial'] : ['fatura'],
+      notes: isPartial
+        ? `Pagamento parcial da fatura (restante: ${(remainingBefore - cleanAmount).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })})`
+        : `Fatura com vencimento em ${resolvedDueDate}`,
       createdAt: new Date().toISOString(),
     };
 
     setData((prev) => {
       pushUndo(prev.transactions);
-      const updated = prev.transactions.map((t) =>
-        idSet.has(t.id) ? { ...t, status: 'completed' as const } : t
-      );
+      const updated = prev.transactions.map((t) => {
+        if (!isPartial && idSet.has(t.id)) {
+          return { ...t, status: 'completed' as const };
+        }
+        // When the invoice is fully settled, clear 'fatura_parcial' tag from prior partial payments of this card
+        if (
+          !isPartial &&
+          t.type === 'invoice_payment' &&
+          t.cardId === params.cardId &&
+          t.tags.includes('fatura_parcial')
+        ) {
+          return { ...t, tags: t.tags.filter((tag) => tag !== 'fatura_parcial') };
+        }
+        return t;
+      });
       return {
         ...prev,
         transactions: [paymentTx, ...updated],
@@ -663,7 +721,9 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     });
 
     showToast(
-      `Fatura ${params.cardName} paga e ${params.txIds.length} lançamento(s) marcado(s) como Pago.`,
+      isPartial
+        ? `Pagamento parcial de ${cleanAmount.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })} abatido da fatura ${params.cardName}.`
+        : `Fatura ${params.cardName} quitada (${invoicePendingTxs.length} lançamento(s) marcado(s) como Pago).`,
       true
     );
   };
@@ -1658,7 +1718,17 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       })
       .reduce((sum, t) => sum + t.amount, 0);
 
-    return Math.max(0, Math.round(pendingTotal * 100) / 100);
+    const partialPaid = data.transactions
+      .filter(
+        (t) =>
+          t.type === 'invoice_payment' &&
+          t.status === 'completed' &&
+          t.cardId === cardId &&
+          t.tags.includes('fatura_parcial')
+      )
+      .reduce((sum, t) => sum + t.amount, 0);
+
+    return Math.max(0, Math.round((pendingTotal - partialPaid) * 100) / 100);
   };
 
   const getCardNextInvoices = (cardId: string) => {

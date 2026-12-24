@@ -231,27 +231,39 @@ export function parseNaturalLanguageInput(
     if (amount <= 0) continue;
 
     const clauseNorm = normalize(clause);
+    const clauseIsInvoicePayment = /\b(fatura|adiantei|adiantamento.*cartao|pagar.*cartao|paguei.*cartao)\b/.test(clauseNorm);
     const clauseIsIncome =
-      INCOME_KEYWORDS.some((k) => clauseNorm.includes(normalize(k))) ||
-      (globalIsIncome && !/\b(gastei|paguei|comprei)\b/.test(clauseNorm));
-    const type: 'income' | 'expense' = clauseIsIncome ? 'income' : 'expense';
+      !clauseIsInvoicePayment &&
+      (INCOME_KEYWORDS.some((k) => clauseNorm.includes(normalize(k))) ||
+        (globalIsIncome && !/\b(gastei|paguei|comprei)\b/.test(clauseNorm)));
+    const type: 'income' | 'expense' | 'invoice_payment' = clauseIsInvoicePayment
+      ? 'invoice_payment'
+      : clauseIsIncome
+      ? 'income'
+      : 'expense';
 
     const clauseBank = detectInstitution(clause, cards, accounts);
     const preferredCardId = getMostFrequentCreditCard(history, cards);
     const explicitMethod = clauseBank.paymentMethod ?? globalBank.paymentMethod;
-    const explicitCardId = clauseBank.cardId ?? (type === 'expense' ? globalBank.cardId : undefined);
+    const explicitCardId = clauseBank.cardId ?? (type !== 'income' ? globalBank.cardId : undefined);
 
     // Padrão para despesas sem forma de pagamento explícita: crédito no cartão mais usado
     const paymentMethod: PaymentMethod =
-      explicitMethod ??
-      (type === 'income'
-        ? 'transfer'
-        : explicitCardId || preferredCardId
-        ? 'credit'
-        : 'pix');
+      type === 'invoice_payment'
+        ? explicitMethod && explicitMethod !== 'credit'
+          ? explicitMethod
+          : 'pix'
+        : explicitMethod ??
+          (type === 'income'
+            ? 'transfer'
+            : explicitCardId || preferredCardId
+            ? 'credit'
+            : 'pix');
 
     const cardId =
-      type === 'expense'
+      type === 'invoice_payment'
+        ? explicitCardId ?? preferredCardId
+        : type === 'expense'
         ? explicitCardId ?? (paymentMethod === 'credit' ? preferredCardId : undefined)
         : undefined;
 
@@ -262,13 +274,22 @@ export function parseNaturalLanguageInput(
 
     // Installments: "3x", "em 6 vezes"
     const instMatch = clause.match(/\b(?:em\s+)?(\d{1,2})\s*(?:x|vezes|parcelas?)\b/i);
-    const installments = instMatch ? Math.min(Math.max(parseInt(instMatch[1], 10), 1), 48) : undefined;
+    const installments =
+      type === 'expense' && instMatch
+        ? Math.min(Math.max(parseInt(instMatch[1], 10), 1), 48)
+        : undefined;
 
     // Recurrence
     const isRecurring = /\b(mensal|todo mes|todo mês|recorrente|assinatura|fixo)\b/i.test(clauseNorm);
 
-    const categoryId = inferCategory(clause, type, categories, history);
-    const description = cleanDescription(clause);
+    const categoryId =
+      type === 'invoice_payment'
+        ? 'cat_outros'
+        : inferCategory(clause, type, categories, history);
+    const description =
+      type === 'invoice_payment'
+        ? `Pagamento Fatura ${cards.find((c) => c.id === cardId)?.name || 'Cartão'}`
+        : cleanDescription(clause);
 
     items.push({
       tempId: generateId('nlp'),
@@ -278,7 +299,7 @@ export function parseNaturalLanguageInput(
       categoryId,
       date: detectDate(clause) !== getTodayISO() ? detectDate(clause) : globalDate,
       paymentMethod: installments && installments > 1 ? 'credit' : paymentMethod,
-      cardId: type === 'expense' ? cardId : undefined,
+      cardId: type !== 'income' ? cardId : undefined,
       accountId,
       installments,
       isRecurring,

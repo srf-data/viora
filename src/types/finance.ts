@@ -116,7 +116,7 @@ export interface SmartParsedItem {
   tempId: string;
   description: string;
   amount: number;
-  type: 'income' | 'expense';
+  type: 'income' | 'expense' | 'invoice_payment';
   categoryId: string;
   date: string;
   paymentMethod: PaymentMethod;

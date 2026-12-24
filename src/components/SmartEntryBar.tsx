@@ -56,6 +56,8 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
     investments,
     addTransaction,
     addTransactionsBatch,
+    payCardInvoice,
+    getCardCurrentInvoice,
     addInvestmentMovement,
     addCategory,
     updateCategoryBudget,
@@ -209,26 +211,37 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
         const json = await resp.json();
         if (Array.isArray(json.items) && json.items.length > 0) {
           const mapped: SmartParsedItem[] = json.items.map((it: any) => {
-            const isExpense = it.type !== 'income';
+            const isInvoicePayment = it.type === 'invoice_payment';
+            const isExpense = !isInvoicePayment && it.type !== 'income';
             const explicitCard = cards.find((c) => c.id === it.cardId);
             const resolvedMethod = (
-              it.paymentMethod || (isExpense && preferredCardId ? 'credit' : 'pix')
+              isInvoicePayment
+                ? it.paymentMethod && it.paymentMethod !== 'credit'
+                  ? it.paymentMethod
+                  : 'pix'
+                : it.paymentMethod || (isExpense && preferredCardId ? 'credit' : 'pix')
             ) as PaymentMethod;
             const validCard =
               explicitCard ??
-              (isExpense && resolvedMethod === 'credit' && preferredCardId
+              ((isInvoicePayment || (isExpense && resolvedMethod === 'credit')) && preferredCardId
                 ? cards.find((c) => c.id === preferredCardId)
                 : undefined);
             const validCat = categories.find((c) => c.id === it.categoryId);
             return {
               tempId: generateId('ai'),
-              description: String(it.description || 'Movimentação'),
+              description: String(it.description || (isInvoicePayment ? `Pagamento Fatura ${validCard?.name || ''}`.trim() : 'Movimentação')),
               amount: Math.abs(Number(it.amount) || 0),
-              type: isExpense ? 'expense' : 'income',
-              categoryId: validCat ? validCat.id : it.type === 'income' ? 'cat_rec_ativa' : 'cat_diversos',
+              type: isInvoicePayment ? 'invoice_payment' : isExpense ? 'expense' : 'income',
+              categoryId: isInvoicePayment
+                ? 'cat_outros'
+                : validCat
+                ? validCat.id
+                : it.type === 'income'
+                ? 'cat_rec_ativa'
+                : 'cat_diversos',
               date: /^\d{4}-\d{2}-\d{2}$/.test(it.date) ? it.date : getTodayISO(),
               paymentMethod: resolvedMethod,
-              cardId: isExpense ? validCard?.id : undefined,
+              cardId: isInvoicePayment || isExpense ? validCard?.id : undefined,
               accountId: validCard?.linkedAccountId ?? accounts[0]?.id,
               merchant: nearbyMerchant || undefined,
               notes: it.notes ? String(it.notes).trim() : undefined,
@@ -276,6 +289,25 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
 
     const singleBatch: Parameters<typeof addTransactionsBatch>[0] = [];
     for (const item of parsedDrafts) {
+      if (item.type === 'invoice_payment') {
+        const targetCard =
+          cards.find((c) => c.id === item.cardId) ??
+          cards.find((c) => c.id === preferredCardId) ??
+          cards[0];
+        if (targetCard) {
+          payCardInvoice({
+            cardId: targetCard.id,
+            cardName: targetCard.name,
+            amount: item.amount,
+            linkedAccountId: item.accountId ?? targetCard.linkedAccountId ?? accounts[0]?.id,
+            date: item.date,
+            paymentMethod: item.paymentMethod === 'credit' ? 'pix' : item.paymentMethod,
+            description: item.description,
+          });
+          continue;
+        }
+      }
+
       const isCreditExpense = item.type === 'expense' && item.paymentMethod === 'credit';
       const resolvedStatus = isCreditExpense ? 'pending' : 'completed';
 
@@ -405,13 +437,36 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
     const numeric = parseAmountInput(mAmount);
     const isLinkedInvestment =
       mType === 'income' && mCategoryId === 'cat_rec_passiva' && Boolean(mInvestmentId);
+    const isInvoicePay = mType === 'invoice_payment';
 
-    if (!isLinkedInvestment && !mDesc.trim()) {
+    if (!isLinkedInvestment && !isInvoicePay && !mDesc.trim()) {
       setMError('Informe uma descrição para a movimentação.');
       return;
     }
     if (isNaN(numeric) || numeric <= 0) {
       setMError('Informe um valor numérico válido maior que zero (ex: 150,00).');
+      return;
+    }
+
+    if (isInvoicePay) {
+      const targetCard = cards.find((c) => c.id === mCardId) ?? cards[0];
+      if (!targetCard) {
+        setMError('Cadastre pelo menos um cartão de crédito para pagar a fatura.');
+        return;
+      }
+      payCardInvoice({
+        cardId: targetCard.id,
+        cardName: targetCard.name,
+        amount: numeric,
+        linkedAccountId: mAccountId || targetCard.linkedAccountId || accounts[0]?.id,
+        date: mDate,
+        paymentMethod: mMethod === 'credit' ? 'pix' : mMethod,
+        description: mDesc.trim() || undefined,
+      });
+      setMDesc('');
+      setMAmount('');
+      setMNotes('');
+      onClose?.();
       return;
     }
 
@@ -450,7 +505,7 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
         amount: numeric,
         type: mType,
         categoryId:
-          mType === 'transfer' || mType === 'invoice_payment'
+          mType === 'transfer'
             ? 'cat_diversos'
             : mCategoryId,
         subcategory: mSubcategory || undefined,
@@ -927,16 +982,29 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
                           <VioraSelect
                             compact
                             value={draft.type}
-                            onChange={(val) =>
+                            onChange={(val) => {
+                              const nextType = val as 'income' | 'expense' | 'invoice_payment';
                               updateDraft(draft.tempId, {
-                                type: val as 'income' | 'expense',
-                                categoryId: val === 'income' ? 'cat_rec_ativa' : 'cat_diversos',
-                              })
-                            }
-                            className="w-28"
+                                type: nextType,
+                                categoryId:
+                                  nextType === 'income'
+                                    ? 'cat_rec_ativa'
+                                    : nextType === 'invoice_payment'
+                                    ? 'cat_outros'
+                                    : 'cat_diversos',
+                                cardId:
+                                  nextType === 'invoice_payment'
+                                    ? draft.cardId || preferredCardId || cards[0]?.id
+                                    : draft.cardId,
+                                paymentMethod:
+                                  nextType === 'invoice_payment' ? 'pix' : draft.paymentMethod,
+                              });
+                            }}
+                            className="w-32"
                             options={[
                               { value: 'expense', label: 'Despesa', colorDot: '#fb7185' },
                               { value: 'income', label: 'Receita', colorDot: '#34d399' },
+                              { value: 'invoice_payment', label: 'Pagar Fatura', colorDot: '#8b5cf6' },
                             ]}
                           />
 
@@ -979,15 +1047,55 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
 
                         {/* Editable Tags Row */}
                         <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                          <VioraSelect
-                            compact
-                            value={draft.categoryId}
-                            onChange={(val) => updateDraft(draft.tempId, { categoryId: val })}
-                            className="min-w-[130px]"
-                            options={categories
-                              .filter((c) => c.type === draft.type)
-                              .map((c) => ({ value: c.id, label: c.name, colorDot: c.color }))}
-                          />
+                          {draft.type === 'invoice_payment' ? (
+                            <>
+                              <VioraSelect
+                                compact
+                                value={draft.cardId || preferredCardId || cards[0]?.id || ''}
+                                onChange={(val) => {
+                                  const card = cards.find((c) => c.id === val);
+                                  updateDraft(draft.tempId, {
+                                    cardId: val,
+                                    accountId: card?.linkedAccountId ?? accounts[0]?.id,
+                                  });
+                                }}
+                                className="min-w-[165px]"
+                                options={cards.map((c) => ({
+                                  value: c.id,
+                                  label: `Fatura ${c.name} (${formatBRL(getCardCurrentInvoice(c.id), privacyMode)})`,
+                                }))}
+                              />
+                              {(() => {
+                                const cid = draft.cardId || preferredCardId || cards[0]?.id;
+                                const openAmt = cid ? getCardCurrentInvoice(cid) : 0;
+                                if (openAmt <= 0) return null;
+                                return (
+                                  <button
+                                    type="button"
+                                    onClick={() => updateDraft(draft.tempId, { amount: openAmt })}
+                                    className="px-2 py-1 rounded-lg text-[10.5px] font-semibold cursor-pointer transition-colors"
+                                    style={{
+                                      backgroundColor: 'var(--accent-soft)',
+                                      color: 'var(--accent-secondary)',
+                                    }}
+                                    title="Preencher com o valor total da fatura aberta"
+                                  >
+                                    Fatura completa ({formatBRL(openAmt, privacyMode)})
+                                  </button>
+                                );
+                              })()}
+                            </>
+                          ) : (
+                            <VioraSelect
+                              compact
+                              value={draft.categoryId}
+                              onChange={(val) => updateDraft(draft.tempId, { categoryId: val })}
+                              className="min-w-[130px]"
+                              options={categories
+                                .filter((c) => c.type === draft.type)
+                                .map((c) => ({ value: c.id, label: c.name, colorDot: c.color }))}
+                            />
+                          )}
 
                           <VioraDatePicker
                             compact
@@ -997,55 +1105,57 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
                             className="w-[125px]"
                           />
 
-                          <VioraSelect
-                            compact
-                            value={
-                              draft.cardId
-                                ? `${draft.paymentMethod === 'debit' ? 'debit' : 'credit'}:${draft.cardId}`
-                                : draft.paymentMethod
-                            }
-                            onChange={(val) => {
-                              if (val.startsWith('credit:') || val.startsWith('debit:')) {
-                                const [methodPart, cardIdPart] = val.split(':');
-                                const card = cards.find((c) => c.id === cardIdPart);
-                                if (card) {
-                                  const nextMethod = methodPart as 'credit' | 'debit';
+                          {draft.type !== 'invoice_payment' && (
+                            <VioraSelect
+                              compact
+                              value={
+                                draft.cardId
+                                  ? `${draft.paymentMethod === 'debit' ? 'debit' : 'credit'}:${draft.cardId}`
+                                  : draft.paymentMethod
+                              }
+                              onChange={(val) => {
+                                if (val.startsWith('credit:') || val.startsWith('debit:')) {
+                                  const [methodPart, cardIdPart] = val.split(':');
+                                  const card = cards.find((c) => c.id === cardIdPart);
+                                  if (card) {
+                                    const nextMethod = methodPart as 'credit' | 'debit';
+                                    updateDraft(draft.tempId, {
+                                      cardId: card.id,
+                                      accountId: card.linkedAccountId ?? accounts[0]?.id,
+                                      paymentMethod: nextMethod,
+                                      installments: nextMethod === 'debit' ? undefined : draft.installments,
+                                    });
+                                  }
+                                } else {
                                   updateDraft(draft.tempId, {
-                                    cardId: card.id,
-                                    accountId: card.linkedAccountId ?? accounts[0]?.id,
-                                    paymentMethod: nextMethod,
-                                    installments: nextMethod === 'debit' ? undefined : draft.installments,
+                                    cardId: undefined,
+                                    paymentMethod: val as PaymentMethod,
+                                    installments: val === 'credit' ? draft.installments : undefined,
                                   });
                                 }
-                              } else {
-                                updateDraft(draft.tempId, {
-                                  cardId: undefined,
-                                  paymentMethod: val as PaymentMethod,
-                                  installments: val === 'credit' ? draft.installments : undefined,
-                                });
-                              }
-                            }}
-                            className="min-w-[155px]"
-                            options={[
-                              ...cards.flatMap((c) => [
-                                {
-                                  value: `credit:${c.id}`,
-                                  label: `${c.name} (Crédito)`,
-                                  group: 'Cartões — Crédito',
-                                },
-                                {
-                                  value: `debit:${c.id}`,
-                                  label: `${c.name} (Débito)`,
-                                  group: 'Cartões — Débito',
-                                },
-                              ]),
-                              { value: 'pix', label: 'Pix', group: 'Outras formas' },
-                              { value: 'debit', label: 'Débito (sem cartão)', group: 'Outras formas' },
-                              { value: 'cash', label: 'Dinheiro', group: 'Outras formas' },
-                              { value: 'boleto', label: 'Boleto', group: 'Outras formas' },
-                              { value: 'transfer', label: 'Transferência', group: 'Outras formas' },
-                            ]}
-                          />
+                              }}
+                              className="min-w-[155px]"
+                              options={[
+                                ...cards.flatMap((c) => [
+                                  {
+                                    value: `credit:${c.id}`,
+                                    label: `${c.name} (Crédito)`,
+                                    group: 'Cartões — Crédito',
+                                  },
+                                  {
+                                    value: `debit:${c.id}`,
+                                    label: `${c.name} (Débito)`,
+                                    group: 'Cartões — Débito',
+                                  },
+                                ]),
+                                { value: 'pix', label: 'Pix', group: 'Outras formas' },
+                                { value: 'debit', label: 'Débito (sem cartão)', group: 'Outras formas' },
+                                { value: 'cash', label: 'Dinheiro', group: 'Outras formas' },
+                                { value: 'boleto', label: 'Boleto', group: 'Outras formas' },
+                                { value: 'transfer', label: 'Transferência', group: 'Outras formas' },
+                              ]}
+                            />
+                          )}
 
                           {draft.type === 'expense' && draft.paymentMethod === 'credit' && (
                             <VioraSelect
@@ -1158,6 +1268,17 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
                     setMCategoryId('cat_alimentacao');
                     setMMethod(preferredCardId ? 'credit' : 'pix');
                     setMInvestmentId('');
+                  } else if (next === 'invoice_payment') {
+                    setMInvestmentId('');
+                    if (mMethod === 'credit' || mMethod === 'debit') setMMethod('pix');
+                    const targetCid = mCardId || preferredCardId || cards[0]?.id || '';
+                    if (targetCid) {
+                      setMCardId(targetCid);
+                      const openAmt = getCardCurrentInvoice(targetCid);
+                      if (openAmt > 0 && !mAmount) {
+                        setMAmount(openAmt.toFixed(2).replace('.', ','));
+                      }
+                    }
                   } else {
                     setMInvestmentId('');
                   }
@@ -1180,11 +1301,16 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
               </label>
               <input
                 type="text"
-                required={!(mType === 'income' && mCategoryId === 'cat_rec_passiva' && Boolean(mInvestmentId))}
+                required={
+                  !(mType === 'income' && mCategoryId === 'cat_rec_passiva' && Boolean(mInvestmentId)) &&
+                  mType !== 'invoice_payment'
+                }
                 value={mDesc}
                 onChange={(e) => setMDesc(e.target.value)}
                 placeholder={
-                  mType === 'income' && mCategoryId === 'cat_rec_passiva' && mInvestmentId
+                  mType === 'invoice_payment'
+                    ? 'Opcional (ex: Pagamento parcial fatura)'
+                    : mType === 'income' && mCategoryId === 'cat_rec_passiva' && mInvestmentId
                     ? 'Opcional (gera automaticamente pelo ativo)'
                     : 'Ex: Supermercado, Salário, Fatura Itaú'
                 }
@@ -1291,6 +1417,69 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
               </div>
             )}
           </div>
+
+          {/* Credit Card Invoice Payment Selector (Full or Partial) */}
+          {mType === 'invoice_payment' && (
+            <div
+              className="p-3.5 rounded-2xl border space-y-2.5"
+              style={{ backgroundColor: 'var(--bg-muted)', borderColor: 'var(--border-subtle)' }}
+            >
+              {cards.length === 0 ? (
+                <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                  Nenhum cartão cadastrado ainda. Cadastre um cartão em <strong>Contas &amp; Cartões</strong> para pagar faturas.
+                </p>
+              ) : (
+                <>
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-medium flex items-center gap-1.5" style={{ color: 'var(--text-secondary)' }}>
+                      <CreditCard size={12} /> Cartão da fatura
+                    </label>
+                    <VioraSelect
+                      value={mCardId || preferredCardId || cards[0]?.id || ''}
+                      onChange={(cid) => {
+                        setMCardId(cid);
+                        const openAmt = getCardCurrentInvoice(cid);
+                        if (openAmt > 0) {
+                          setMAmount(openAmt.toFixed(2).replace('.', ','));
+                        }
+                      }}
+                      options={cards.map((c) => ({
+                        value: c.id,
+                        label: `${c.name} (•••• ${c.lastFour || '0000'}) — Fatura atual: ${formatBRL(getCardCurrentInvoice(c.id), privacyMode)}`,
+                      }))}
+                    />
+                  </div>
+                  {(() => {
+                    const activeCid = mCardId || preferredCardId || cards[0]?.id || '';
+                    const openAmt = activeCid ? getCardCurrentInvoice(activeCid) : 0;
+                    const typedAmt = parseAmountInput(mAmount);
+                    const isPartialPreview = !isNaN(typedAmt) && typedAmt > 0 && openAmt > 0 && typedAmt < openAmt - 0.01;
+                    return (
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                        <span style={{ color: 'var(--text-muted)' }}>
+                          {openAmt <= 0
+                            ? 'Fatura atual zerada. Você ainda pode registrar um adiantamento.'
+                            : isPartialPreview
+                            ? `Pagamento parcial: restarão ${formatBRL(openAmt - typedAmt, privacyMode)} na fatura.`
+                            : 'Informe o valor total para quitar ou um valor menor para pagar parte da fatura.'}
+                        </span>
+                        {openAmt > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setMAmount(openAmt.toFixed(2).replace('.', ','))}
+                            className="px-2.5 py-1 rounded-lg font-semibold cursor-pointer shrink-0"
+                            style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent-secondary)' }}
+                          >
+                            Fatura completa ({formatBRL(openAmt, privacyMode)})
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })()}
+                </>
+              )}
+            </div>
+          )}
 
           {/* Linked Investment Selector when Receita Passiva is chosen */}
           {mType === 'income' && mCategoryId === 'cat_rec_passiva' && (
@@ -1414,7 +1603,8 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
                 </label>
                 <VioraSelect
                   value={
-                    mType === 'income' && (mMethod === 'credit' || mMethod === 'debit' || mMethod === 'boleto')
+                    (mType === 'income' || mType === 'invoice_payment') &&
+                    (mMethod === 'credit' || mMethod === 'debit' || (mType === 'income' && mMethod === 'boleto'))
                       ? 'pix'
                       : mMethod
                   }
@@ -1424,6 +1614,13 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
                       ? [
                           { value: 'pix', label: 'Pix' },
                           { value: 'transfer', label: 'Transferência / TED' },
+                          { value: 'cash', label: 'Dinheiro' },
+                        ]
+                      : mType === 'invoice_payment'
+                      ? [
+                          { value: 'pix', label: 'Pix' },
+                          { value: 'transfer', label: 'Transferência / TED' },
+                          { value: 'boleto', label: 'Boleto' },
                           { value: 'cash', label: 'Dinheiro' },
                         ]
                       : [

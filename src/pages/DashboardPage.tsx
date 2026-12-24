@@ -411,13 +411,23 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
     }
 
     for (const grp of invoiceGroups.values()) {
-      if (grp.amount > 0.01) {
+      const partialPaidForCard = transactions
+        .filter(
+          (t) =>
+            t.type === 'invoice_payment' &&
+            t.status === 'completed' &&
+            t.cardId === grp.cardId &&
+            t.tags.includes('fatura_parcial')
+        )
+        .reduce((s, t) => s + t.amount, 0);
+      const netInvoiceAmt = Math.max(0, Math.round((grp.amount - partialPaidForCard) * 100) / 100);
+      if (netInvoiceAmt > 0.01) {
         items.push({
           id: `inv_${grp.cardId}_${grp.dueDate}`,
           kind: 'card_invoice',
           description: `Fatura ${grp.cardName} (${grp.count} ${grp.count === 1 ? 'item' : 'itens'})`,
           dueDate: grp.dueDate,
-          amount: grp.amount,
+          amount: netInvoiceAmt,
           cardName: grp.cardName,
           cardId: grp.cardId,
           linkedAccountId: grp.linkedAccountId,
