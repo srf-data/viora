@@ -203,9 +203,9 @@ export function parseNaturalLanguageInput(
   const globalNorm = normalize(trimmed);
   const globalIsIncome = INCOME_KEYWORDS.some((k) => globalNorm.includes(normalize(k)));
 
-  // Split into independent clauses by comma, semicolon, newline, or " e " followed by a number/verb
+  // Split into independent clauses by comma (NOT decimal commas like 45,90), semicolon, newline, or " e " followed by a number/verb
   const rawClauses = trimmed
-    .split(/(?:,|;|\n|\s+e\s+(?=(?:R\$\s*)?\d+|gastei|paguei|comprei|recebi|mais\s+\d+))/i)
+    .split(/(?:,(?!\d)|;|\n|\s+e\s+(?=(?:R\$\s*)?\d+|gastei|paguei|comprei|recebi|mais\s+\d+))/i)
     .map((c) => c.trim())
     .filter(Boolean);
 

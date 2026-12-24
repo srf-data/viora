@@ -672,10 +672,8 @@ export const TransactionsPage: React.FC<TransactionsPageProps> = ({ onOpenQuickE
                       const card = cards.find((c) => c.id === cid);
                       setECardId(cid);
                       if (card?.linkedAccountId) setEAccountId(card.linkedAccountId);
-                      if (card?.kind === 'credit') {
-                        setEPaymentMethod('credit');
-                      } else if (ePaymentMethod !== 'credit' && ePaymentMethod !== 'debit') {
-                        setEPaymentMethod('debit');
+                      if (ePaymentMethod !== 'credit' && ePaymentMethod !== 'debit') {
+                        setEPaymentMethod(card?.kind === 'debit' ? 'debit' : 'credit');
                       }
                     } else if (val.startsWith('acc:')) {
                       setEAccountId(val.slice(4));

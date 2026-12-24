@@ -1649,6 +1649,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const pendingTotal = data.transactions
       .filter((t) => {
         if (t.cardId !== cardId || t.type !== 'expense' || t.status !== 'pending') return false;
+        if (t.paymentMethod === 'debit') return false;
         if (!(t.paymentMethod === 'credit' || isCreditCard)) return false;
         const txDueYM = card
           ? computeCardDueDateISO(t.date, card.closingDay, card.dueDay).slice(0, 7)

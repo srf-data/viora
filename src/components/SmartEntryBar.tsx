@@ -459,7 +459,10 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
         paymentMethod: safeMethod,
         accountId: mAccountId || accounts[0]?.id,
         toAccountId: mType === 'transfer' ? mToAccountId : undefined,
-        cardId: mMethod === 'credit' && mType === 'expense' ? mCardId || cards[0]?.id : undefined,
+        cardId:
+          (safeMethod === 'credit' || safeMethod === 'debit') && mType === 'expense'
+            ? mCardId || cards[0]?.id
+            : undefined,
         merchant: mMerchant.trim() || undefined,
         notes: mNotes.trim() || undefined,
         tags: mTags
@@ -996,34 +999,55 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
 
                           <VioraSelect
                             compact
-                            value={draft.cardId || draft.paymentMethod}
+                            value={
+                              draft.cardId
+                                ? `${draft.paymentMethod === 'debit' ? 'debit' : 'credit'}:${draft.cardId}`
+                                : draft.paymentMethod
+                            }
                             onChange={(val) => {
-                              const card = cards.find((c) => c.id === val);
-                              if (card) {
-                                updateDraft(draft.tempId, {
-                                  cardId: card.id,
-                                  accountId: card.linkedAccountId,
-                                  paymentMethod: 'credit',
-                                });
+                              if (val.startsWith('credit:') || val.startsWith('debit:')) {
+                                const [methodPart, cardIdPart] = val.split(':');
+                                const card = cards.find((c) => c.id === cardIdPart);
+                                if (card) {
+                                  const nextMethod = methodPart as 'credit' | 'debit';
+                                  updateDraft(draft.tempId, {
+                                    cardId: card.id,
+                                    accountId: card.linkedAccountId ?? accounts[0]?.id,
+                                    paymentMethod: nextMethod,
+                                    installments: nextMethod === 'debit' ? undefined : draft.installments,
+                                  });
+                                }
                               } else {
                                 updateDraft(draft.tempId, {
                                   cardId: undefined,
                                   paymentMethod: val as PaymentMethod,
+                                  installments: val === 'credit' ? draft.installments : undefined,
                                 });
                               }
                             }}
-                            className="min-w-[135px]"
+                            className="min-w-[155px]"
                             options={[
-                              ...cards.map((c) => ({ value: c.id, label: `Cartão ${c.name}`, group: 'Cartões' })),
+                              ...cards.flatMap((c) => [
+                                {
+                                  value: `credit:${c.id}`,
+                                  label: `${c.name} (Crédito)`,
+                                  group: 'Cartões — Crédito',
+                                },
+                                {
+                                  value: `debit:${c.id}`,
+                                  label: `${c.name} (Débito)`,
+                                  group: 'Cartões — Débito',
+                                },
+                              ]),
                               { value: 'pix', label: 'Pix', group: 'Outras formas' },
-                              { value: 'debit', label: 'Débito', group: 'Outras formas' },
+                              { value: 'debit', label: 'Débito (sem cartão)', group: 'Outras formas' },
                               { value: 'cash', label: 'Dinheiro', group: 'Outras formas' },
                               { value: 'boleto', label: 'Boleto', group: 'Outras formas' },
                               { value: 'transfer', label: 'Transferência', group: 'Outras formas' },
                             ]}
                           />
 
-                          {draft.type === 'expense' && (
+                          {draft.type === 'expense' && draft.paymentMethod === 'credit' && (
                             <VioraSelect
                               compact
                               value={String(draft.installments ?? 1)}
@@ -1416,11 +1440,11 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
             )}
           </div>
 
-          {mMethod === 'credit' && mType === 'expense' && cards.length > 0 && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {(mMethod === 'credit' || mMethod === 'debit') && mType === 'expense' && cards.length > 0 && (
+            <div className={`grid grid-cols-1 ${mMethod === 'credit' ? 'sm:grid-cols-2' : ''} gap-3`}>
               <div className="space-y-1">
                 <label className="text-[11px] font-medium flex items-center gap-1" style={{ color: 'var(--text-secondary)' }}>
-                  <CreditCard size={12} /> Cartão
+                  <CreditCard size={12} /> {mMethod === 'debit' ? 'Cartão (Débito)' : 'Cartão (Crédito)'}
                 </label>
                 <VioraSelect
                   value={mCardId}
@@ -1431,19 +1455,21 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
                   }))}
                 />
               </div>
-              <div className="space-y-1">
-                <label className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
-                  Parcelamento
-                </label>
-                <VioraSelect
-                  value={String(mInstallments)}
-                  onChange={(v) => setMInstallments(Number(v))}
-                  options={[1, 2, 3, 4, 5, 6, 8, 10, 12, 18, 24].map((n) => ({
-                    value: String(n),
-                    label: n === 1 ? 'À vista (1x)' : `${n}x (divide por mês)`,
-                  }))}
-                />
-              </div>
+              {mMethod === 'credit' && (
+                <div className="space-y-1">
+                  <label className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                    Parcelamento
+                  </label>
+                  <VioraSelect
+                    value={String(mInstallments)}
+                    onChange={(v) => setMInstallments(Number(v))}
+                    options={[1, 2, 3, 4, 5, 6, 8, 10, 12, 18, 24].map((n) => ({
+                      value: String(n),
+                      label: n === 1 ? 'À vista (1x)' : `${n}x (divide por mês)`,
+                    }))}
+                  />
+                </div>
+              )}
             </div>
           )}
 
