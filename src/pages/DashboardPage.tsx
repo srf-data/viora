@@ -176,7 +176,6 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
   // Core KPIs (strictly excluding transfers & invoice payments to prevent double counting)
   const kpis = useMemo(() => {
     let income = 0;
-    let salaryIncome = 0;
     let passiveIncome = 0;
     let expense = 0;
 
@@ -184,15 +183,46 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
       if (tx.type === 'income') {
         income += tx.amount;
         if (tx.categoryId === 'cat_rec_passiva') passiveIncome += tx.amount;
-        const label = `${tx.description} ${tx.subcategory ?? ''}`
-          .normalize('NFD')
-          .replace(/[\u0300-\u036f]/g, '')
-          .toLowerCase();
-        if (label.includes('salario')) {
-          salaryIncome += tx.amount;
-        }
       } else if (tx.type === 'expense') {
         expense += tx.amount;
+      }
+    }
+
+    // Orçamento Mensal acompanha Salário + Resgates de Investimentos do período em TODAS as contas
+    // (não some com o salário quando você filtra uma conta ou cartão específico)
+    const last3Start = new Date(now.getFullYear(), now.getMonth() - 2, 1);
+    const last3StartYM = `${last3Start.getFullYear()}-${String(last3Start.getMonth() + 1).padStart(2, '0')}`;
+    const next3Start = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+    const next3End = new Date(now.getFullYear(), now.getMonth() + 3, 1);
+    const next3StartYM = `${next3Start.getFullYear()}-${String(next3Start.getMonth() + 1).padStart(2, '0')}`;
+    const next3EndYM = `${next3End.getFullYear()}-${String(next3End.getMonth() + 1).padStart(2, '0')}`;
+
+    let periodSalary = 0;
+    let periodRedemptions = 0;
+    let periodTotalIncome = 0;
+
+    for (const tx of transactions) {
+      if (tx.type !== 'income') continue;
+      const txYM = tx.date.slice(0, 7);
+      const inPeriod =
+        period === 'this_month'
+          ? txYM === currentYM
+          : period === 'last_3_months'
+          ? txYM >= last3StartYM && txYM <= currentYM
+          : period === 'next_3_months'
+          ? txYM >= next3StartYM && txYM <= next3EndYM
+          : tx.date.startsWith(String(now.getFullYear()));
+      if (!inPeriod) continue;
+
+      periodTotalIncome += tx.amount;
+      const label = `${tx.description} ${tx.subcategory ?? ''} ${(tx.tags ?? []).join(' ')}`
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase();
+      if (label.includes('salario')) {
+        periodSalary += tx.amount;
+      } else if (label.includes('resgate')) {
+        periodRedemptions += tx.amount;
       }
     }
 
@@ -200,15 +230,37 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
     const savingsRate = income > 0 ? (savings / income) * 100 : 0;
     const independencePct = expense > 0 ? (passiveIncome / expense) * 100 : 0;
 
-    // Default Monthly Budget = Salary (falls back to total period income if no "Salário" entry exists)
-    const salaryBase = salaryIncome > 0 ? salaryIncome : income;
+    // Default Monthly Budget = Salário + Resgates de Investimentos do período
+    const salaryBase =
+      periodSalary > 0
+        ? Math.round((periodSalary + periodRedemptions) * 100) / 100
+        : periodTotalIncome;
     const totalBudget =
       monthlyBudgetOverride !== undefined && monthlyBudgetOverride > 0
         ? monthlyBudgetOverride
         : salaryBase;
 
-    return { income, salaryBase, passiveIncome, expense, savings, savingsRate, independencePct, totalBudget };
-  }, [filteredTransactions, monthlyBudgetOverride]);
+    const budgetBaseLabel =
+      monthlyBudgetOverride !== undefined && monthlyBudgetOverride > 0
+        ? 'Personalizado'
+        : periodSalary > 0 && periodRedemptions > 0
+        ? 'Salário + Resgates'
+        : periodSalary > 0
+        ? 'Salário'
+        : 'Receitas';
+
+    return {
+      income,
+      salaryBase,
+      budgetBaseLabel,
+      passiveIncome,
+      expense,
+      savings,
+      savingsRate,
+      independencePct,
+      totalBudget,
+    };
+  }, [filteredTransactions, transactions, period, currentYM, monthlyBudgetOverride]);
 
   // Monthly cashflow chart (respects card, account, category, and future period filter)
   const cashflowData = useMemo(() => {
@@ -780,7 +832,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
                 de {formatBRL(kpis.totalBudget, privacyMode)}
               </span>
               <span className="text-[10px] whitespace-nowrap shrink-0" style={{ color: 'var(--text-muted)' }}>
-                {monthlyBudgetOverride ? 'Personalizado' : 'Salário'}
+                {kpis.budgetBaseLabel}
               </span>
             </div>
 
