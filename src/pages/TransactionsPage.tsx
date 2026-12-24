@@ -451,7 +451,36 @@ export const TransactionsPage: React.FC<TransactionsPageProps> = ({ onOpenQuickE
                           )}
                         </td>
                         <td className="py-3 px-3 whitespace-nowrap" style={{ color: 'var(--text-secondary)' }}>
-                          {card ? card.name : acc?.name ?? '—'}
+                          {tx.paymentSplits && tx.paymentSplits.length > 1 ? (
+                            <div className="space-y-0.5">
+                              <span
+                                className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-semibold"
+                                style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent-secondary)' }}
+                              >
+                                Pagamento Misto
+                              </span>
+                              <div className="text-[10px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                                {tx.paymentSplits
+                                  .map((sp) => {
+                                    const spCard = sp.cardId ? cards.find((c) => c.id === sp.cardId) : undefined;
+                                    const methodNames: Record<string, string> = {
+                                      credit: spCard ? `${spCard.name} (Créd.)` : 'Crédito',
+                                      debit: spCard ? `${spCard.name} (Déb.)` : 'Débito',
+                                      pix: 'Pix',
+                                      cash: 'Dinheiro',
+                                      boleto: 'Boleto',
+                                      transfer: 'Transf.',
+                                    };
+                                    return `${methodNames[sp.method] || sp.method} ${formatBRL(sp.amount, privacyMode)}`;
+                                  })
+                                  .join(' + ')}
+                              </div>
+                            </div>
+                          ) : card ? (
+                            card.name
+                          ) : (
+                            acc?.name ?? '—'
+                          )}
                         </td>
                         <td className="py-3 px-3 tabular-nums whitespace-nowrap" style={{ color: 'var(--text-secondary)' }}>
                           {formatDateBR(tx.date)}

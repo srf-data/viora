@@ -21,7 +21,7 @@ import { useFinance } from '../store/financeStore';
 import { useAuth } from '../store/authStore';
 import { VioraDatePicker } from './ui/VioraDatePicker';
 import { VioraSelect } from './ui/VioraSelect';
-import { PaymentMethod, SmartParsedItem, TransactionType } from '../types/finance';
+import { PaymentMethod, PaymentSplit, SmartParsedItem, TransactionType } from '../types/finance';
 import { parseNaturalLanguageInput } from '../utils/nlpParser';
 import {
   extractPersonalControlBudgets,
@@ -35,6 +35,7 @@ import {
   getMostFrequentCreditCard,
   getTodayISO,
   getYesterdayISO,
+  resolveCreditExpenseStatus,
 } from '../utils/formatters';
 
 interface SmartEntryBarProps {
@@ -159,6 +160,10 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
   const [mRecurring, setMRecurring] = useState(false);
   const [mInvestmentId, setMInvestmentId] = useState('');
   const [mInvMovementType, setMInvMovementType] = useState<'resgate' | 'aporte' | 'rendimento'>('resgate');
+  const [mUseSplit, setMUseSplit] = useState(false);
+  const [mSplits, setMSplits] = useState<
+    Array<{ id: string; method: PaymentMethod; amount: string; cardId: string; accountId: string }>
+  >([]);
   const [mMerchant, setMMerchant] = useState('');
   const [mNotes, setMNotes] = useState('');
   const [mTags, setMTags] = useState('');
@@ -438,11 +443,81 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
     const isLinkedInvestment =
       mType === 'income' && mCategoryId === 'cat_rec_passiva' && Boolean(mInvestmentId);
     const isInvoicePay = mType === 'invoice_payment';
+    const isSplitExpense = mType === 'expense' && mUseSplit;
 
     if (!isLinkedInvestment && !isInvoicePay && !mDesc.trim()) {
       setMError('Informe uma descrição para a movimentação.');
       return;
     }
+
+    if (isSplitExpense) {
+      const parsedSplits: PaymentSplit[] = mSplits
+        .map((sp) => {
+          const val = parseAmountInput(sp.amount);
+          const spCard =
+            sp.method === 'credit' || sp.method === 'debit'
+              ? cards.find((c) => c.id === sp.cardId) ?? cards[0]
+              : undefined;
+          const spStatus: 'completed' | 'pending' =
+            sp.method === 'credit' ? resolveCreditExpenseStatus(mDate, spCard) : 'completed';
+          return {
+            method: sp.method,
+            amount: isNaN(val) ? 0 : Math.round(val * 100) / 100,
+            cardId: sp.method === 'credit' || sp.method === 'debit' ? spCard?.id : undefined,
+            accountId: sp.accountId || spCard?.linkedAccountId || mAccountId || accounts[0]?.id,
+            status: spStatus,
+          };
+        })
+        .filter((sp) => sp.amount > 0);
+
+      if (parsedSplits.length < 2) {
+        setMError('No Pagamento Misto, informe pelo menos 2 formas com valores maiores que zero.');
+        return;
+      }
+
+      const splitSum = Math.round(parsedSplits.reduce((s, sp) => s + sp.amount, 0) * 100) / 100;
+      const hasPendingCredit = parsedSplits.some((sp) => sp.status === 'pending');
+
+      addTransaction(
+        {
+          description: mDesc.trim(),
+          amount: splitSum,
+          type: 'expense',
+          categoryId: mCategoryId,
+          subcategory: mSubcategory || undefined,
+          date: mDate,
+          status: hasPendingCredit ? 'pending' : 'completed',
+          paymentMethod: parsedSplits[0].method,
+          paymentSplits: parsedSplits,
+          accountId: mAccountId || accounts[0]?.id,
+          cardId: parsedSplits.find((sp) => sp.cardId)?.cardId,
+          merchant: mMerchant.trim() || undefined,
+          notes: mNotes.trim() || undefined,
+          tags: [
+            ...mTags
+              .split(',')
+              .map((t) => t.trim())
+              .filter(Boolean),
+            'pagamento_misto',
+          ],
+          isRecurring: mRecurring,
+          recurrenceInterval: mRecurring ? 'monthly' : undefined,
+          receiptName: mReceipt || undefined,
+        },
+        1
+      );
+
+      setMDesc('');
+      setMAmount('');
+      setMNotes('');
+      setMTags('');
+      setMReceipt('');
+      setMUseSplit(false);
+      setMSplits([]);
+      onClose?.();
+      return;
+    }
+
     if (isNaN(numeric) || numeric <= 0) {
       setMError('Informe um valor numérico válido maior que zero (ex: 150,00).');
       return;
@@ -1324,10 +1399,10 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
               </label>
               <input
                 type="text"
-                required
+                required={!(mType === 'expense' && mUseSplit)}
                 value={mAmount}
                 onChange={(e) => setMAmount(e.target.value)}
-                placeholder="0,00"
+                placeholder={mType === 'expense' && mUseSplit ? 'Auto (soma das partes)' : '0,00'}
                 className="viora-input w-full px-3 py-2 text-sm tabular-nums"
               />
             </div>
@@ -1598,46 +1673,260 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
               </div>
             ) : (
               <div className="space-y-1">
-                <label className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
-                  {mType === 'income' ? 'Forma de recebimento' : 'Forma de pagamento'}
-                </label>
-                <VioraSelect
-                  value={
-                    (mType === 'income' || mType === 'invoice_payment') &&
-                    (mMethod === 'credit' || mMethod === 'debit' || (mType === 'income' && mMethod === 'boleto'))
-                      ? 'pix'
-                      : mMethod
-                  }
-                  onChange={(v) => setMMethod(v as PaymentMethod)}
-                  options={
-                    mType === 'income'
-                      ? [
-                          { value: 'pix', label: 'Pix' },
-                          { value: 'transfer', label: 'Transferência / TED' },
-                          { value: 'cash', label: 'Dinheiro' },
-                        ]
-                      : mType === 'invoice_payment'
-                      ? [
-                          { value: 'pix', label: 'Pix' },
-                          { value: 'transfer', label: 'Transferência / TED' },
-                          { value: 'boleto', label: 'Boleto' },
-                          { value: 'cash', label: 'Dinheiro' },
-                        ]
-                      : [
-                          { value: 'credit', label: 'Cartão de Crédito' },
-                          { value: 'debit', label: 'Cartão de Débito' },
-                          { value: 'pix', label: 'Pix' },
-                          { value: 'boleto', label: 'Boleto' },
-                          { value: 'transfer', label: 'Transferência' },
-                          { value: 'cash', label: 'Dinheiro' },
-                        ]
-                  }
-                />
+                <div className="flex items-center justify-between gap-1">
+                  <label className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                    {mType === 'income' ? 'Forma de recebimento' : 'Forma de pagamento'}
+                  </label>
+                  {mType === 'expense' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!mUseSplit) {
+                          const totalTyped = parseAmountInput(mAmount);
+                          const halfStr =
+                            !isNaN(totalTyped) && totalTyped > 0
+                              ? (totalTyped / 2).toFixed(2).replace('.', ',')
+                              : '';
+                          setMSplits([
+                            {
+                              id: generateId('sp'),
+                              method: preferredCardId ? 'credit' : 'pix',
+                              amount: halfStr,
+                              cardId: preferredCardId ?? cards[0]?.id ?? '',
+                              accountId: mAccountId || accounts[0]?.id || '',
+                            },
+                            {
+                              id: generateId('sp'),
+                              method: 'pix',
+                              amount: halfStr,
+                              cardId: '',
+                              accountId: mAccountId || accounts[0]?.id || '',
+                            },
+                          ]);
+                          setMUseSplit(true);
+                        } else {
+                          setMUseSplit(false);
+                        }
+                      }}
+                      className="text-[10px] font-semibold cursor-pointer hover:underline"
+                      style={{ color: 'var(--accent-secondary)' }}
+                    >
+                      {mUseSplit ? 'Método único' : '+ Dividir (Misto)'}
+                    </button>
+                  )}
+                </div>
+                {mType === 'expense' && mUseSplit ? (
+                  <div
+                    className="viora-input px-3 py-2 text-xs font-semibold flex items-center justify-between"
+                    style={{ color: 'var(--accent-secondary)' }}
+                  >
+                    <span>Pagamento Misto ({mSplits.length})</span>
+                  </div>
+                ) : (
+                  <VioraSelect
+                    value={
+                      (mType === 'income' || mType === 'invoice_payment') &&
+                      (mMethod === 'credit' || mMethod === 'debit' || (mType === 'income' && mMethod === 'boleto'))
+                        ? 'pix'
+                        : mMethod
+                    }
+                    onChange={(v) => setMMethod(v as PaymentMethod)}
+                    options={
+                      mType === 'income'
+                        ? [
+                            { value: 'pix', label: 'Pix' },
+                            { value: 'transfer', label: 'Transferência / TED' },
+                            { value: 'cash', label: 'Dinheiro' },
+                          ]
+                        : mType === 'invoice_payment'
+                        ? [
+                            { value: 'pix', label: 'Pix' },
+                            { value: 'transfer', label: 'Transferência / TED' },
+                            { value: 'boleto', label: 'Boleto' },
+                            { value: 'cash', label: 'Dinheiro' },
+                          ]
+                        : [
+                            { value: 'credit', label: 'Cartão de Crédito' },
+                            { value: 'debit', label: 'Cartão de Débito' },
+                            { value: 'pix', label: 'Pix' },
+                            { value: 'boleto', label: 'Boleto' },
+                            { value: 'transfer', label: 'Transferência' },
+                            { value: 'cash', label: 'Dinheiro' },
+                          ]
+                    }
+                  />
+                )}
               </div>
             )}
           </div>
 
-          {(mMethod === 'credit' || mMethod === 'debit') && mType === 'expense' && cards.length > 0 && (
+          {/* Multi-method Split Payment Builder */}
+          {mType === 'expense' && mUseSplit && (
+            <div
+              className="p-3.5 rounded-2xl border space-y-2.5"
+              style={{ backgroundColor: 'var(--bg-muted)', borderColor: 'var(--border-subtle)' }}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold" style={{ color: 'var(--text-primary)' }}>
+                  Pagamento Misto — divida o valor entre formas de pagamento
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setMSplits((prev) => [
+                      ...prev,
+                      {
+                        id: generateId('sp'),
+                        method: 'cash',
+                        amount: '',
+                        cardId: preferredCardId ?? cards[0]?.id ?? '',
+                        accountId: mAccountId || accounts[0]?.id || '',
+                      },
+                    ])
+                  }
+                  className="inline-flex items-center gap-1 text-[10.5px] font-semibold cursor-pointer hover:underline"
+                  style={{ color: 'var(--accent-secondary)' }}
+                >
+                  <Plus size={11} /> Adicionar forma
+                </button>
+              </div>
+
+              <div className="space-y-2">
+                {mSplits.map((sp, idx) => (
+                  <div key={sp.id} className="grid grid-cols-12 gap-2 items-center">
+                    <div className="col-span-5 sm:col-span-4">
+                      <VioraSelect
+                        compact
+                        value={sp.method}
+                        onChange={(v) =>
+                          setMSplits((prev) =>
+                            prev.map((row) =>
+                              row.id === sp.id ? { ...row, method: v as PaymentMethod } : row
+                            )
+                          )
+                        }
+                        options={[
+                          { value: 'credit', label: 'Crédito' },
+                          { value: 'debit', label: 'Débito' },
+                          { value: 'pix', label: 'Pix' },
+                          { value: 'cash', label: 'Dinheiro' },
+                          { value: 'boleto', label: 'Boleto' },
+                          { value: 'transfer', label: 'Transferência' },
+                        ]}
+                      />
+                    </div>
+
+                    <div className="col-span-4 sm:col-span-4">
+                      {(sp.method === 'credit' || sp.method === 'debit') && cards.length > 0 ? (
+                        <VioraSelect
+                          compact
+                          value={sp.cardId || cards[0]?.id || ''}
+                          onChange={(cid) =>
+                            setMSplits((prev) =>
+                              prev.map((row) => (row.id === sp.id ? { ...row, cardId: cid } : row))
+                            )
+                          }
+                          options={cards.map((c) => ({ value: c.id, label: c.name }))}
+                        />
+                      ) : (
+                        <VioraSelect
+                          compact
+                          value={sp.accountId || accounts[0]?.id || ''}
+                          onChange={(aid) =>
+                            setMSplits((prev) =>
+                              prev.map((row) => (row.id === sp.id ? { ...row, accountId: aid } : row))
+                            )
+                          }
+                          options={accounts.map((a) => ({ value: a.id, label: a.name }))}
+                        />
+                      )}
+                    </div>
+
+                    <div className="col-span-3 sm:col-span-3">
+                      <input
+                        type="text"
+                        value={sp.amount}
+                        onChange={(e) =>
+                          setMSplits((prev) =>
+                            prev.map((row) =>
+                              row.id === sp.id ? { ...row, amount: e.target.value } : row
+                            )
+                          )
+                        }
+                        placeholder="0,00"
+                        className="viora-input w-full px-2 py-1.5 text-xs tabular-nums text-right"
+                      />
+                    </div>
+
+                    <div className="col-span-12 sm:col-span-1 flex justify-end">
+                      {mSplits.length > 2 && (
+                        <button
+                          type="button"
+                          onClick={() => setMSplits((prev) => prev.filter((r) => r.id !== sp.id))}
+                          className="p-1 rounded hover:bg-[var(--bg-card)] cursor-pointer"
+                          style={{ color: 'var(--text-muted)' }}
+                          title={`Remover parte ${idx + 1}`}
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {(() => {
+                const splitSum = mSplits.reduce((s, r) => {
+                  const v = parseAmountInput(r.amount);
+                  return s + (isNaN(v) ? 0 : Math.max(0, v));
+                }, 0);
+                const targetTotal = parseAmountInput(mAmount);
+                const remaining =
+                  !isNaN(targetTotal) && targetTotal > 0
+                    ? Math.round((targetTotal - splitSum) * 100) / 100
+                    : 0;
+
+                return (
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] tabular-nums">
+                    <span style={{ color: 'var(--text-secondary)' }}>
+                      Total combinado:{' '}
+                      <strong style={{ color: 'var(--text-primary)' }}>
+                        {formatBRL(splitSum, privacyMode)}
+                      </strong>
+                      {remaining > 0.01 && (
+                        <span className="ml-1.5" style={{ color: 'var(--warning)' }}>
+                          (faltam {formatBRL(remaining, privacyMode)})
+                        </span>
+                      )}
+                    </span>
+
+                    {remaining > 0.01 && mSplits.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const lastId = mSplits[mSplits.length - 1].id;
+                          setMSplits((prev) =>
+                            prev.map((row) => {
+                              if (row.id !== lastId) return row;
+                              const cur = parseAmountInput(row.amount);
+                              const next = (isNaN(cur) ? 0 : cur) + remaining;
+                              return { ...row, amount: next.toFixed(2).replace('.', ',') };
+                            })
+                          );
+                        }}
+                        className="px-2 py-0.5 rounded-lg font-semibold cursor-pointer"
+                        style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent-secondary)' }}
+                      >
+                        Completar restante ({formatBRL(remaining, privacyMode)})
+                      </button>
+                    )}
+                  </div>
+                );
+              })()}
+            </div>
+          )}
+
+          {!mUseSplit && (mMethod === 'credit' || mMethod === 'debit') && mType === 'expense' && cards.length > 0 && (
             <div className={`grid grid-cols-1 ${mMethod === 'credit' ? 'sm:grid-cols-2' : ''} gap-3`}>
               <div className="space-y-1">
                 <label className="text-[11px] font-medium flex items-center gap-1" style={{ color: 'var(--text-secondary)' }}>

@@ -425,7 +425,37 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
     >();
 
     for (const t of transactions) {
-      if (t.type !== 'expense' || t.status !== 'pending') continue;
+      if (t.type !== 'expense') continue;
+
+      // Multi-method split expense: add only pending credit splits to their respective card invoices
+      if (t.paymentSplits && t.paymentSplits.length > 0) {
+        for (const sp of t.paymentSplits) {
+          if (sp.method !== 'credit' || (sp.status ?? t.status) !== 'pending') continue;
+          const card = sp.cardId ? cards.find((c) => c.id === sp.cardId) : cards.length === 1 ? cards[0] : undefined;
+          if (!card) continue;
+          const dueDate = computeCardDueDateISO(t.date, card.closingDay, card.dueDay);
+          const key = `${card.id}_${dueDate}`;
+          const existing = invoiceGroups.get(key);
+          if (existing) {
+            existing.amount = Math.round((existing.amount + sp.amount) * 100) / 100;
+            existing.count += 1;
+            if (!existing.pendingTxIds.includes(t.id)) existing.pendingTxIds.push(t.id);
+          } else {
+            invoiceGroups.set(key, {
+              cardId: card.id,
+              cardName: card.name,
+              linkedAccountId: card.linkedAccountId,
+              dueDate,
+              amount: Math.round(sp.amount * 100) / 100,
+              count: 1,
+              pendingTxIds: [t.id],
+            });
+          }
+        }
+        continue;
+      }
+
+      if (t.status !== 'pending') continue;
       const linkedCard = t.cardId ? cards.find((c) => c.id === t.cardId) : undefined;
       const isCreditExpense = t.paymentMethod === 'credit' || linkedCard?.kind === 'credit';
       if (!isCreditExpense) continue;
@@ -1413,11 +1443,23 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
                             style={{ color: 'var(--text-muted)' }}
                           >
                             <span className="truncate">{cat?.name ?? 'Movimentação'}</span>
-                            {card && (
+                            {tx.paymentSplits && tx.paymentSplits.length > 1 ? (
                               <>
                                 <span>·</span>
-                                <span className="truncate">{card.name}</span>
+                                <span
+                                  className="truncate font-medium"
+                                  style={{ color: 'var(--accent-secondary)' }}
+                                >
+                                  Pagamento Misto
+                                </span>
                               </>
+                            ) : (
+                              card && (
+                                <>
+                                  <span>·</span>
+                                  <span className="truncate">{card.name}</span>
+                                </>
+                              )
                             )}
                             <span>·</span>
                             <span className="shrink-0 tabular-nums">{formatShortDateBR(tx.date)}</span>

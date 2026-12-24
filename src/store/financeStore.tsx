@@ -700,6 +700,24 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setData((prev) => {
       pushUndo(prev.transactions);
       const updated = prev.transactions.map((t) => {
+        if (!isPartial && t.paymentSplits && t.paymentSplits.length > 0) {
+          const hasMatchingCreditSplit = t.paymentSplits.some(
+            (sp) => sp.method === 'credit' && sp.cardId === params.cardId && (sp.status ?? t.status) === 'pending'
+          );
+          if (hasMatchingCreditSplit) {
+            const nextSplits = t.paymentSplits.map((sp) =>
+              sp.method === 'credit' && sp.cardId === params.cardId
+                ? { ...sp, status: 'completed' as const }
+                : sp
+            );
+            const allCompleted = nextSplits.every((sp) => (sp.status ?? t.status) === 'completed');
+            return {
+              ...t,
+              paymentSplits: nextSplits,
+              status: allCompleted ? ('completed' as const) : t.status,
+            };
+          }
+        }
         if (!isPartial && idSet.has(t.id)) {
           return { ...t, status: 'completed' as const };
         }
@@ -1668,13 +1686,26 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     showToast('Todos os dados foram limpos.');
   };
 
-  // Account balance calculation (only non-credit-card completed movements + transfers + invoice payments)
+  // Account balance calculation (only non-credit-card completed movements + transfers + invoice payments + non-credit splits)
   const getAccountBalance = (accountId: string): number => {
     const acc = data.accounts.find((a) => a.id === accountId);
     if (!acc) return 0;
     let balance = acc.initialBalance;
 
     for (const tx of data.transactions) {
+      // Multi-method split expense: debit only non-credit completed splits from their respective accounts
+      if (tx.type === 'expense' && tx.paymentSplits && tx.paymentSplits.length > 0) {
+        for (const sp of tx.paymentSplits) {
+          const spStatus = sp.status ?? tx.status;
+          if (spStatus !== 'completed') continue;
+          if (sp.method === 'credit') continue;
+          if ((sp.accountId ?? tx.accountId) === accountId) {
+            balance -= sp.amount;
+          }
+        }
+        continue;
+      }
+
       if (tx.status !== 'completed') continue;
       // Credit card purchases affect card invoice, not directly account cash until invoice_payment
       if (tx.paymentMethod === 'credit' && tx.type === 'expense') continue;
@@ -1706,17 +1737,28 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       ? computeCardDueDateISO(todayISO, card.closingDay, card.dueDay).slice(0, 7)
       : todayYM;
 
-    const pendingTotal = data.transactions
-      .filter((t) => {
-        if (t.cardId !== cardId || t.type !== 'expense' || t.status !== 'pending') return false;
-        if (t.paymentMethod === 'debit' && !isCreditCard) return false;
-        if (!(t.paymentMethod === 'credit' || isCreditCard)) return false;
-        const txDueYM = card
-          ? computeCardDueDateISO(t.date, card.closingDay, card.dueDay).slice(0, 7)
-          : t.date.slice(0, 7);
-        return txDueYM === currentDueYM;
-      })
-      .reduce((sum, t) => sum + t.amount, 0);
+    let pendingTotal = 0;
+    for (const t of data.transactions) {
+      if (t.type !== 'expense') continue;
+      const txDueYM = card
+        ? computeCardDueDateISO(t.date, card.closingDay, card.dueDay).slice(0, 7)
+        : t.date.slice(0, 7);
+      if (txDueYM !== currentDueYM) continue;
+
+      if (t.paymentSplits && t.paymentSplits.length > 0) {
+        for (const sp of t.paymentSplits) {
+          if (sp.method === 'credit' && sp.cardId === cardId && (sp.status ?? t.status) === 'pending') {
+            pendingTotal += sp.amount;
+          }
+        }
+        continue;
+      }
+
+      if (t.cardId !== cardId || t.status !== 'pending') continue;
+      if (t.paymentMethod === 'debit' && !isCreditCard) continue;
+      if (!(t.paymentMethod === 'credit' || isCreditCard)) continue;
+      pendingTotal += t.amount;
+    }
 
     const partialPaid = data.transactions
       .filter(

@@ -52,6 +52,14 @@ export interface Category {
   subcategories: string[];
 }
 
+export interface PaymentSplit {
+  method: PaymentMethod;
+  amount: number;
+  cardId?: string;
+  accountId?: string;
+  status?: TransactionStatus;
+}
+
 export interface Transaction {
   id: string;
   description: string;
@@ -63,6 +71,7 @@ export interface Transaction {
   date: string; // YYYY-MM-DD
   status: TransactionStatus;
   paymentMethod: PaymentMethod;
+  paymentSplits?: PaymentSplit[]; // quando pago com múltiplos métodos (ex: Pix + Crédito)
   accountId?: string;
   toAccountId?: string; // for transfers
   cardId?: string;
