@@ -69,7 +69,7 @@ export const CardsAccountsPage: React.FC = () => {
     [activeCard, transactions]
   );
 
-  // Previous 6 closed/paid billing cycles for the active card
+  // Previous 6 closed/paid billing cycles + current cycle if already paid early
   const pastInvoices = useMemo(() => {
     if (!activeCard) return [];
     const monthsPt = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
@@ -85,7 +85,7 @@ export const CardsAccountsPage: React.FC = () => {
       items: Array<{ id: string; description: string; date: string; amount: number; status: 'completed' | 'pending' }>;
     }> = [];
 
-    for (let i = 1; i <= 6; i++) {
+    for (let i = 0; i <= 6; i++) {
       const target = new Date(baseY, baseM - 1 - i, 1);
       const targetYM = `${target.getFullYear()}-${String(target.getMonth() + 1).padStart(2, '0')}`;
       const label = `${monthsPt[target.getMonth()]}/${String(target.getFullYear()).slice(2)}`;
@@ -99,12 +99,14 @@ export const CardsAccountsPage: React.FC = () => {
         if (t.paymentSplits && t.paymentSplits.length > 0) {
           for (const sp of t.paymentSplits) {
             if (sp.method === 'credit' && sp.cardId === activeCard.id) {
+              const st = sp.status ?? t.status;
+              if (i === 0 && st !== 'completed') continue;
               items.push({
                 id: `${t.id}_sp`,
                 description: `${t.description} (Misto)`,
                 date: t.date,
                 amount: sp.amount,
-                status: sp.status ?? t.status,
+                status: st,
               });
             }
           }
@@ -113,6 +115,8 @@ export const CardsAccountsPage: React.FC = () => {
 
         if (t.cardId !== activeCard.id) continue;
         if (t.paymentMethod === 'debit' && activeCard.kind !== 'credit') continue;
+        // For the current cycle (i === 0), only list it in Past/Paid Invoices if already paid
+        if (i === 0 && t.status !== 'completed') continue;
         items.push({
           id: t.id,
           description: t.description,
@@ -121,6 +125,9 @@ export const CardsAccountsPage: React.FC = () => {
           status: t.status,
         });
       }
+
+      // Skip current cycle (i === 0) if nothing has been paid in it yet
+      if (i === 0 && items.length === 0) continue;
 
       const total = Math.round(items.reduce((s, it) => s + it.amount, 0) * 100) / 100;
       const allPaid = items.every((it) => it.status === 'completed');
