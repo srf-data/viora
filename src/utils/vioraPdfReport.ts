@@ -178,63 +178,84 @@ export function exportVioraPdfReport({
     .hero {
       position: relative;
       overflow: hidden;
-      background: linear-gradient(135deg, #160d29 0%, #2e1065 52%, #5b21b6 100%);
-      color: #ffffff;
+      background: linear-gradient(105deg, #ffffff 0%, #fcfaff 55%, #f5f0ff 100%);
+      color: #24114c;
       border-radius: 20px;
-      padding: 26px 28px;
+      padding: 22px 26px;
       display: flex;
       justify-content: space-between;
       align-items: center;
       margin-bottom: 18px;
-      border: 1px solid rgba(196, 181, 253, 0.25);
+      border: 1px solid #d8c8fa;
     }
     .hero-ring-1 {
       position: absolute;
-      right: -36px;
-      top: -48px;
-      width: 190px;
-      height: 190px;
+      right: 135px;
+      bottom: -85px;
+      width: 210px;
+      height: 210px;
       border-radius: 50%;
-      border: 22px solid rgba(167, 139, 250, 0.12);
+      border: 18px solid rgba(139, 92, 246, 0.07);
       pointer-events: none;
     }
     .hero-ring-2 {
       position: absolute;
-      right: 12px;
-      top: 0px;
-      width: 112px;
-      height: 112px;
+      right: 175px;
+      bottom: -45px;
+      width: 130px;
+      height: 130px;
       border-radius: 50%;
-      border: 14px solid rgba(196, 181, 253, 0.1);
+      border: 12px solid rgba(167, 139, 250, 0.09);
       pointer-events: none;
     }
-    .brand { position: relative; z-index: 2; display: flex; align-items: center; gap: 13px; }
+    .hero-ring-3 {
+      position: absolute;
+      right: -30px;
+      top: -55px;
+      width: 140px;
+      height: 140px;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(167, 139, 250, 0.14) 0%, rgba(167, 139, 250, 0) 72%);
+      pointer-events: none;
+    }
+    .brand { position: relative; z-index: 2; display: flex; align-items: center; gap: 14px; }
     .brand-logo-wrap {
-      width: 44px;
-      height: 44px;
-      border-radius: 13px;
-      overflow: hidden;
-      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(196, 181, 253, 0.28);
+      width: 48px;
+      height: 48px;
+      border-radius: 14px;
+      background: linear-gradient(145deg, #ffffff 0%, #f3ecff 100%);
+      border: 1px solid #ddd6fe;
+      box-shadow: 0 4px 12px rgba(124, 58, 237, 0.08);
+      display: flex;
+      align-items: center;
+      justify-content: center;
       flex-shrink: 0;
     }
-    .brand-wordmark { display: flex; align-items: baseline; gap: 2px; font-size: 24px; font-weight: 800; letter-spacing: -0.6px; line-height: 1; }
-    .brand-dot { width: 6px; height: 6px; border-radius: 50%; background: #c4b5fd; display: inline-block; margin-left: 1px; }
-    .brand-sub { font-size: 11px; color: #ddd6fe; margin-top: 5px; letter-spacing: 0.15px; }
+    .brand-divider {
+      width: 1px;
+      height: 36px;
+      background: #e9d5ff;
+      flex-shrink: 0;
+    }
+    .brand-wordmark { display: flex; align-items: baseline; gap: 2px; font-size: 25px; font-weight: 800; letter-spacing: -0.7px; line-height: 1; color: #24114c; }
+    .brand-dot { width: 6px; height: 6px; border-radius: 50%; background: #8b5cf6; display: inline-block; margin-left: 1px; }
+    .brand-sub { font-size: 11px; color: #6b7280; margin-top: 5px; letter-spacing: 0.1px; }
     .hero-right { position: relative; z-index: 2; text-align: right; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
     .period-pill {
       display: inline-block;
-      background: rgba(255, 255, 255, 0.14);
-      border: 1px solid rgba(196, 181, 253, 0.32);
-      color: #f5f3ff;
-      padding: 4px 12px;
+      background: #ede9fe;
+      border: 1px solid #d8c8fa;
+      color: #5b21b6;
+      padding: 3.5px 12px;
       border-radius: 999px;
-      font-size: 10.5px;
+      font-size: 10px;
       font-weight: 700;
-      letter-spacing: 0.4px;
+      letter-spacing: 0.5px;
       text-transform: uppercase;
     }
-    .hero-period { font-size: 17px; font-weight: 800; letter-spacing: -0.3px; }
-    .hero-meta { font-size: 10.5px; color: #ddd6fe; }
+    .hero-period { display: flex; align-items: center; gap: 7px; font-size: 21px; font-weight: 800; letter-spacing: -0.4px; color: #24114c; line-height: 1.1; }
+    .hero-meta { display: flex; align-items: center; gap: 6px; font-size: 10.5px; color: #6b7280; }
+    .meta-item { display: inline-flex; align-items: center; gap: 4px; }
     .kpi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 18px; }
     .kpi {
       background: #faf8ff;
@@ -260,11 +281,13 @@ export function exportVioraPdfReport({
     .bar-fill { height: 100%; border-radius: 999px; }
     table { width: 100%; border-collapse: collapse; font-size: 11px; }
     thead th {
-      background: #4c1d95;
-      color: #ffffff;
+      background: #f3ecff;
+      color: #4c1d95;
+      border-bottom: 1.5px solid #d8c8fa;
       text-align: left;
       padding: 8px 10px;
       font-size: 10px;
+      font-weight: 700;
       text-transform: uppercase;
       letter-spacing: 0.35px;
     }
@@ -292,21 +315,22 @@ export function exportVioraPdfReport({
     <div class="hero">
       <div class="hero-ring-1"></div>
       <div class="hero-ring-2"></div>
+      <div class="hero-ring-3"></div>
       <div class="brand">
         <div class="brand-logo-wrap">
-          <svg width="44" height="44" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <svg width="36" height="36" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
             <defs>
               <linearGradient id="vioraPdfGrad" x1="12" y1="14" x2="48" y2="52" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stop-color="#C4B5FD" />
-                <stop offset="55%" stop-color="#9B6DFF" />
-                <stop offset="100%" stop-color="#7C3AED" />
+                <stop offset="0%" stop-color="#9B6DFF" />
+                <stop offset="55%" stop-color="#7C3AED" />
+                <stop offset="100%" stop-color="#5B21B6" />
               </linearGradient>
             </defs>
-            <rect width="64" height="64" rx="18" fill="#1D172E" />
             <path d="M14.5 18.5H23.2L31.4 39.2L40.4 20.8L48.6 16.5L35.4 47.6C34.5 49.6 31.6 49.6 30.7 47.6L14.5 18.5Z" fill="url(#vioraPdfGrad)" />
-            <circle cx="48.5" cy="11.5" r="4" fill="#C4B5FD" />
+            <circle cx="48.5" cy="11.5" r="4.2" fill="#8B5CF6" />
           </svg>
         </div>
+        <div class="brand-divider"></div>
         <div>
           <div class="brand-wordmark">viora<span class="brand-dot"></span></div>
           <div class="brand-sub">Sua vida financeira, em equilíbrio.</div>
@@ -314,8 +338,26 @@ export function exportVioraPdfReport({
       </div>
       <div class="hero-right">
         <span class="period-pill">${isMonthly ? 'Relatório Mensal' : 'Relatório Anual'}</span>
-        <div class="hero-period">${escapeHtml(periodTitle)}</div>
-        <div class="hero-meta">${userName ? `${escapeHtml(userName)} • ` : ''}Emitido em ${generatedAt}</div>
+        <div class="hero-period">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#5b21b6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="4" width="18" height="18" rx="3" />
+            <line x1="16" y1="2" x2="16" y2="6" />
+            <line x1="8" y1="2" x2="8" y2="6" />
+            <line x1="3" y1="10" x2="21" y2="10" />
+          </svg>
+          <span>${escapeHtml(periodTitle)}</span>
+        </div>
+        <div class="hero-meta">
+          ${
+            userName
+              ? `<span class="meta-item"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#6b7280" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>${escapeHtml(userName)}</span><span>•</span>`
+              : ''
+          }
+          <span class="meta-item">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#6b7280" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+            Emitido em ${generatedAt}
+          </span>
+        </div>
       </div>
     </div>
 
