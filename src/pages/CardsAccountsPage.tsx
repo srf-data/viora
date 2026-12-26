@@ -1,11 +1,11 @@
 import React, { useMemo, useState } from 'react';
-import { Building2, CheckCircle2, CreditCard, Plus, Trash2 } from 'lucide-react';
+import { Building2, CheckCircle2, ChevronDown, ChevronRight, CreditCard, History, Plus, Trash2 } from 'lucide-react';
 import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { useFinance } from '../store/financeStore';
 import { BankCardVisual, BANK_THEMES } from '../components/BankCardVisual';
 import { VioraSelect } from '../components/ui/VioraSelect';
 import { BankInstitution, CardBrand } from '../types/finance';
-import { computeCardDueDateISO, formatBRL, getActiveInvoiceDueDateISO } from '../utils/formatters';
+import { computeCardDueDateISO, formatBRL, formatShortDateBR, getActiveInvoiceDueDateISO } from '../utils/formatters';
 
 const INSTITUTIONS: BankInstitution[] = [
   'itau',
@@ -40,6 +40,8 @@ export const CardsAccountsPage: React.FC = () => {
 
   const [showCardForm, setShowCardForm] = useState(false);
   const [showAccForm, setShowAccForm] = useState(false);
+  const [invoiceView, setInvoiceView] = useState<'upcoming' | 'past'>('upcoming');
+  const [expandedPastYM, setExpandedPastYM] = useState<string | null>(null);
 
   // Card form
   const [cName, setCName] = useState('');
@@ -66,6 +68,73 @@ export const CardsAccountsPage: React.FC = () => {
     () => (activeCard ? getCardNextInvoices(activeCard.id) : []),
     [activeCard, transactions]
   );
+
+  // Previous 6 closed/paid billing cycles for the active card
+  const pastInvoices = useMemo(() => {
+    if (!activeCard) return [];
+    const monthsPt = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
+    const todayISO = new Date().toISOString().slice(0, 10);
+    const baseDueISO = getActiveInvoiceDueDateISO(todayISO, activeCard.dueDay);
+    const [baseY, baseM] = baseDueISO.split('-').map(Number);
+
+    const cycles: Array<{
+      ym: string;
+      monthLabel: string;
+      total: number;
+      allPaid: boolean;
+      items: Array<{ id: string; description: string; date: string; amount: number; status: 'completed' | 'pending' }>;
+    }> = [];
+
+    for (let i = 1; i <= 6; i++) {
+      const target = new Date(baseY, baseM - 1 - i, 1);
+      const targetYM = `${target.getFullYear()}-${String(target.getMonth() + 1).padStart(2, '0')}`;
+      const label = `${monthsPt[target.getMonth()]}/${String(target.getFullYear()).slice(2)}`;
+
+      const items: Array<{ id: string; description: string; date: string; amount: number; status: 'completed' | 'pending' }> = [];
+      for (const t of transactions) {
+        if (t.type !== 'expense') continue;
+        const txDueYM = computeCardDueDateISO(t.date, activeCard.closingDay, activeCard.dueDay).slice(0, 7);
+        if (txDueYM !== targetYM) continue;
+
+        if (t.paymentSplits && t.paymentSplits.length > 0) {
+          for (const sp of t.paymentSplits) {
+            if (sp.method === 'credit' && sp.cardId === activeCard.id) {
+              items.push({
+                id: `${t.id}_sp`,
+                description: `${t.description} (Misto)`,
+                date: t.date,
+                amount: sp.amount,
+                status: sp.status ?? t.status,
+              });
+            }
+          }
+          continue;
+        }
+
+        if (t.cardId !== activeCard.id) continue;
+        if (t.paymentMethod === 'debit' && activeCard.kind !== 'credit') continue;
+        items.push({
+          id: t.id,
+          description: t.description,
+          date: t.date,
+          amount: t.amount,
+          status: t.status,
+        });
+      }
+
+      const total = Math.round(items.reduce((s, it) => s + it.amount, 0) * 100) / 100;
+      const allPaid = items.every((it) => it.status === 'completed');
+      cycles.push({
+        ym: targetYM,
+        monthLabel: label,
+        total,
+        allPaid,
+        items: items.sort((a, b) => b.date.localeCompare(a.date)),
+      });
+    }
+
+    return cycles;
+  }, [activeCard, transactions]);
 
   const activeCardInstallments = useMemo(() => {
     if (!activeCard) return [];
@@ -387,30 +456,140 @@ export const CardsAccountsPage: React.FC = () => {
       {activeCard && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
           <div className="viora-card p-5 space-y-4">
-            <div>
-              <h3 className="text-sm font-semibold">Projeção das Próximas Faturas — {activeCard.name}</h3>
-              <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                Inclui compras parceladas já lançadas neste cartão
-              </p>
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold">
+                  {invoiceView === 'upcoming'
+                    ? `Projeção das Próximas Faturas — ${activeCard.name}`
+                    : `Faturas Anteriores — ${activeCard.name}`}
+                </h3>
+                <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                  {invoiceView === 'upcoming'
+                    ? 'Inclui compras parceladas já lançadas neste cartão'
+                    : 'Últimas 6 faturas fechadas — clique para ver os lançamentos'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setInvoiceView((v) => (v === 'upcoming' ? 'past' : 'upcoming'));
+                  setExpandedPastYM(null);
+                }}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[11px] font-semibold cursor-pointer transition-colors shrink-0"
+                style={{
+                  backgroundColor: 'var(--accent-soft)',
+                  color: 'var(--accent-secondary)',
+                }}
+              >
+                <History size={12} />
+                {invoiceView === 'upcoming' ? 'Ver Faturas Anteriores' : 'Ver Próximas Faturas'}
+              </button>
             </div>
-            <div className="h-[200px]">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={invoiceProjection}>
-                  <XAxis dataKey="monthLabel" tick={{ fill: 'var(--text-muted)', fontSize: 11 }} axisLine={false} tickLine={false} />
-                  <YAxis tick={{ fill: 'var(--text-muted)', fontSize: 11 }} axisLine={false} tickLine={false} />
-                  <Tooltip
-                    formatter={(v: number) => formatBRL(v, privacyMode)}
-                    contentStyle={{
-                      backgroundColor: 'var(--bg-card)',
-                      borderColor: 'var(--border-strong)',
-                      borderRadius: '12px',
-                      fontSize: '12px',
-                    }}
-                  />
-                  <Bar dataKey="amount" name="Fatura estimada" fill="#8b5cf6" radius={[8, 8, 0, 0]} maxBarSize={36} isAnimationActive={false} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
+
+            {invoiceView === 'upcoming' ? (
+              <div className="h-[200px]">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={invoiceProjection}>
+                    <XAxis dataKey="monthLabel" tick={{ fill: 'var(--text-muted)', fontSize: 11 }} axisLine={false} tickLine={false} />
+                    <YAxis tick={{ fill: 'var(--text-muted)', fontSize: 11 }} axisLine={false} tickLine={false} />
+                    <Tooltip
+                      formatter={(v: number) => formatBRL(v, privacyMode)}
+                      contentStyle={{
+                        backgroundColor: 'var(--bg-card)',
+                        borderColor: 'var(--border-strong)',
+                        borderRadius: '12px',
+                        fontSize: '12px',
+                      }}
+                    />
+                    <Bar dataKey="amount" name="Fatura estimada" fill="#8b5cf6" radius={[8, 8, 0, 0]} maxBarSize={36} isAnimationActive={false} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            ) : (
+              <div className="space-y-2 max-h-[240px] overflow-y-auto pr-1">
+                {pastInvoices.every((c) => c.items.length === 0) ? (
+                  <p className="text-xs py-8 text-center" style={{ color: 'var(--text-muted)' }}>
+                    Nenhuma fatura anterior registrada para este cartão nos últimos 6 meses.
+                  </p>
+                ) : (
+                  pastInvoices.map((cycle) => {
+                    const isOpen = expandedPastYM === cycle.ym;
+                    return (
+                      <div
+                        key={cycle.ym}
+                        className="rounded-xl border overflow-hidden"
+                        style={{
+                          backgroundColor: 'var(--bg-card-elevated)',
+                          borderColor: 'var(--border-subtle)',
+                        }}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setExpandedPastYM(isOpen ? null : cycle.ym)}
+                          className="w-full px-3 py-2.5 flex items-center justify-between gap-2 text-xs cursor-pointer hover:bg-[var(--bg-hover)]/40 transition-colors"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            {isOpen ? (
+                              <ChevronDown size={13} style={{ color: 'var(--text-muted)' }} />
+                            ) : (
+                              <ChevronRight size={13} style={{ color: 'var(--text-muted)' }} />
+                            )}
+                            <span className="font-semibold">{cycle.monthLabel}</span>
+                            <span className="text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+                              ({cycle.items.length} {cycle.items.length === 1 ? 'item' : 'itens'})
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span
+                              className="px-2 py-0.5 rounded-full text-[10px] font-semibold"
+                              style={{
+                                backgroundColor:
+                                  cycle.items.length === 0
+                                    ? 'var(--bg-muted)'
+                                    : cycle.allPaid
+                                    ? 'var(--income-soft)'
+                                    : 'var(--warning-soft)',
+                                color:
+                                  cycle.items.length === 0
+                                    ? 'var(--text-muted)'
+                                    : cycle.allPaid
+                                    ? 'var(--income)'
+                                    : 'var(--warning)',
+                              }}
+                            >
+                              {cycle.items.length === 0 ? 'Sem gastos' : cycle.allPaid ? 'Paga' : 'Pendente'}
+                            </span>
+                            <span className="font-semibold tabular-nums">
+                              {formatBRL(cycle.total, privacyMode)}
+                            </span>
+                          </div>
+                        </button>
+                        {isOpen && cycle.items.length > 0 && (
+                          <div
+                            className="px-3 pb-2.5 pt-1.5 border-t space-y-1 text-[11px]"
+                            style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-card)' }}
+                          >
+                            {cycle.items.map((it) => (
+                              <div key={it.id} className="flex items-center justify-between gap-2 py-1">
+                                <div className="min-w-0">
+                                  <span className="truncate block">{it.description}</span>
+                                  <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                                    {formatShortDateBR(it.date)}
+                                  </span>
+                                </div>
+                                <span className="font-medium tabular-nums shrink-0">
+                                  {formatBRL(it.amount, privacyMode)}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            )}
           </div>
 
           <div className="viora-card p-5 space-y-3">

@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowDown, ArrowUp, ArrowUpDown, Copy, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpDown, Copy, FileSpreadsheet, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 import { useFinance } from '../store/financeStore';
 import { VioraDatePicker } from '../components/ui/VioraDatePicker';
 import { VioraSelect } from '../components/ui/VioraSelect';
 import { PaymentMethod, Transaction, TransactionType } from '../types/finance';
 import { formatBRL, formatDateBR } from '../utils/formatters';
+import { exportPersonalControlExcel } from '../utils/personalControlExcel';
 
 interface TransactionsPageProps {
   onOpenQuickEntry: (mode?: 'smart' | 'manual' | 'import') => void;
@@ -29,6 +30,7 @@ export const TransactionsPage: React.FC<TransactionsPageProps> = ({ onOpenQuickE
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | 'income' | 'expense' | 'transfer'>('all');
   const [catFilter, setCatFilter] = useState('all');
+  const [cardFilter, setCardFilter] = useState('all');
   const [sortKey, setSortKey] = useState<SortKey>('date');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
 
@@ -130,6 +132,11 @@ export const TransactionsPage: React.FC<TransactionsPageProps> = ({ onOpenQuickE
     const list = transactions.filter((t) => {
       if (typeFilter !== 'all' && t.type !== typeFilter) return false;
       if (catFilter !== 'all' && t.categoryId !== catFilter) return false;
+      if (cardFilter !== 'all') {
+        const matchesDirectCard = t.cardId === cardFilter;
+        const matchesSplitCard = Boolean(t.paymentSplits?.some((sp) => sp.cardId === cardFilter));
+        if (!matchesDirectCard && !matchesSplitCard) return false;
+      }
       if (
         q &&
         !t.description.toLowerCase().includes(q) &&
@@ -152,7 +159,7 @@ export const TransactionsPage: React.FC<TransactionsPageProps> = ({ onOpenQuickE
       const catB = categories.find((c) => c.id === b.categoryId)?.name ?? '';
       return catA.localeCompare(catB, 'pt-BR') * mult;
     });
-  }, [transactions, categories, search, typeFilter, catFilter, sortKey, sortDir]);
+  }, [transactions, categories, search, typeFilter, catFilter, cardFilter, sortKey, sortDir]);
 
   return (
     <div className="space-y-5 animate-fade-up">
@@ -164,7 +171,29 @@ export const TransactionsPage: React.FC<TransactionsPageProps> = ({ onOpenQuickE
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() =>
+              exportPersonalControlExcel(
+                transactions,
+                categories,
+                accounts,
+                cards,
+                new Date().getFullYear()
+              )
+            }
+            className="px-3.5 py-2 rounded-xl text-xs font-medium border flex items-center gap-1.5 cursor-pointer hover:bg-[var(--bg-hover)]/40 transition-colors"
+            style={{
+              backgroundColor: 'var(--bg-card)',
+              borderColor: 'var(--border-subtle)',
+              color: 'var(--text-secondary)',
+            }}
+            title="Exportar planilha CONTROLE FINANCEIRO PESSOAL (.xlsx) com somas por categoria e lançamentos detalhados"
+          >
+            <FileSpreadsheet size={14} style={{ color: 'var(--income)' }} />
+            Exportar Excel
+          </button>
           <button
             onClick={() => onOpenQuickEntry('import')}
             className="px-3.5 py-2 rounded-xl text-xs font-medium border cursor-pointer"
@@ -214,12 +243,28 @@ export const TransactionsPage: React.FC<TransactionsPageProps> = ({ onOpenQuickE
         <VioraSelect
           value={catFilter}
           onChange={setCatFilter}
-          className="min-w-[170px]"
+          className="min-w-[165px]"
           options={[
             { value: 'all', label: 'Todas as categorias' },
             ...categories.map((c) => ({ value: c.id, label: c.name, colorDot: c.color })),
           ]}
         />
+
+        {cards.length > 0 && (
+          <VioraSelect
+            value={cardFilter}
+            onChange={setCardFilter}
+            className="min-w-[155px]"
+            options={[
+              { value: 'all', label: 'Todos os cartões' },
+              ...cards.map((c) => ({
+                value: c.id,
+                label: `Cartão ${c.name}`,
+                colorDot: '#8b5cf6',
+              })),
+            ]}
+          />
+        )}
 
         <VioraSelect
           value={`${sortKey}:${sortDir}`}

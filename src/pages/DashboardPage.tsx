@@ -838,7 +838,15 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
           <div className="viora-card p-4 space-y-3">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-1.5">
-                <span className="text-[11px] font-semibold whitespace-nowrap">Orçamento Mensal</span>
+                <span className="text-[11px] font-semibold whitespace-nowrap">
+                  {period === 'this_month'
+                    ? 'Orçamento Mensal'
+                    : period === 'last_3_months'
+                    ? 'Orçamento (3 meses)'
+                    : period === 'next_3_months'
+                    ? 'Orçamento (Próx. 3m)'
+                    : 'Orçamento Anual'}
+                </span>
                 <button
                   type="button"
                   onClick={() => {
