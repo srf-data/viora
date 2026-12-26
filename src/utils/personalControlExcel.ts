@@ -84,6 +84,17 @@ export async function exportPersonalControlExcel(
   const wb = new ExcelJS.Workbook();
   wb.creator = 'Viora';
   wb.created = new Date();
+  wb.calcProperties.fullCalcOnLoad = true;
+
+  const getCellNum = (cell: ExcelJS.Cell): number => {
+    const v = cell.value;
+    if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
+    if (v && typeof v === 'object' && 'result' in v) {
+      const r = Number((v as { result?: unknown }).result);
+      return Number.isFinite(r) ? r : 0;
+    }
+    return 0;
+  };
 
   const yearStr = String(year);
   const yearTxs = transactions.filter((t) => t.date.startsWith(yearStr));
@@ -168,14 +179,22 @@ export async function exportPersonalControlExcel(
     const r = row.number;
     const prevRefs: string[] = [];
     const realRefs: string[] = [];
+    let prevSum = 0;
+    let realSum = 0;
     for (let m = 0; m < 12; m++) {
-      prevRefs.push(`${colLetter(2 + m * 2)}${r}`);
-      realRefs.push(`${colLetter(3 + m * 2)}${r}`);
+      const pCol = 2 + m * 2;
+      const rCol = 3 + m * 2;
+      prevRefs.push(`${colLetter(pCol)}${r}`);
+      realRefs.push(`${colLetter(rCol)}${r}`);
+      prevSum += getCellNum(row.getCell(pCol));
+      realSum += getCellNum(row.getCell(rCol));
     }
-    row.getCell(26).value = { formula: `SUM(${prevRefs.join(',')})` };
-    row.getCell(27).value = { formula: `SUM(${realRefs.join(',')})` };
-    row.getCell(28).value = { formula: `AVERAGE(${prevRefs.join(',')})` };
-    row.getCell(29).value = { formula: `AVERAGE(${realRefs.join(',')})` };
+    prevSum = Math.round(prevSum * 100) / 100;
+    realSum = Math.round(realSum * 100) / 100;
+    row.getCell(26).value = { formula: `SUM(${prevRefs.join(',')})`, result: prevSum };
+    row.getCell(27).value = { formula: `SUM(${realRefs.join(',')})`, result: realSum };
+    row.getCell(28).value = { formula: `AVERAGE(${prevRefs.join(',')})`, result: Math.round((prevSum / 12) * 100) / 100 };
+    row.getCell(29).value = { formula: `AVERAGE(${realRefs.join(',')})`, result: Math.round((realSum / 12) * 100) / 100 };
   };
 
   const styleDataRow = (
@@ -217,10 +236,21 @@ export async function exportPersonalControlExcel(
       const expr = isContiguous
         ? `SUM(${col}${sourceRowNums[0]}:${col}${sourceRowNums[sourceRowNums.length - 1]})`
         : `SUM(${sourceRowNums.map((r) => `${col}${r}`).join(',')})`;
-      row.getCell(c).value = { formula: expr };
+      const sumVal = Math.round(
+        sourceRowNums.reduce((acc, rNum) => acc + getCellNum(ws.getRow(rNum).getCell(c)), 0) * 100
+      ) / 100;
+      row.getCell(c).value = { formula: expr, result: sumVal };
     }
-    row.getCell(28).value = { formula: `${colLetter(26)}${row.number}/12` };
-    row.getCell(29).value = { formula: `${colLetter(27)}${row.number}/12` };
+    const prevTot = getCellNum(row.getCell(26));
+    const realTot = getCellNum(row.getCell(27));
+    row.getCell(28).value = {
+      formula: `${colLetter(26)}${row.number}/12`,
+      result: Math.round((prevTot / 12) * 100) / 100,
+    };
+    row.getCell(29).value = {
+      formula: `${colLetter(27)}${row.number}/12`,
+      result: Math.round((realTot / 12) * 100) / 100,
+    };
   };
 
   // Title Banner
@@ -355,8 +385,12 @@ export async function exportPersonalControlExcel(
       for (let m = 0; m < 12; m++) {
         const realCol = 3 + m * 2;
         const cLet = colLetter(realCol);
+        const colSum = Math.round(
+          subNums.reduce((acc, rNum) => acc + getCellNum(ws.getRow(rNum).getCell(realCol)), 0) * 100
+        ) / 100;
         catRow.getCell(realCol).value = {
           formula: `SUM(${cLet}${subNums[0]}:${cLet}${subNums[subNums.length - 1]})`,
+          result: colSum,
         };
       }
     }
@@ -395,7 +429,8 @@ export async function exportPersonalControlExcel(
   categoryHeaderRows.forEach(({ cat, rowNum: srcRow }, idx) => {
     const r = ws.addRow([cat.name, ...Array(28).fill(0)]);
     for (let c = 2; c <= TOTAL_COLS; c++) {
-      r.getCell(c).value = { formula: `${colLetter(c)}${srcRow}` };
+      const srcVal = getCellNum(ws.getRow(srcRow).getCell(c));
+      r.getCell(c).value = { formula: `${colLetter(c)}${srcRow}`, result: srcVal };
     }
     styleDataRow(r, {
       bg: idx % 2 === 1 ? VIORA.zebraRow : VIORA.white,
@@ -420,8 +455,11 @@ export async function exportPersonalControlExcel(
   const saldoRow = ws.addRow(['SALDO DO MÊS (RECEITAS − DESPESAS)', ...Array(28).fill(0)]);
   for (let c = 2; c <= TOTAL_COLS; c++) {
     const col = colLetter(c);
+    const recVal = getCellNum(totalGeralReceitas.getCell(c));
+    const despVal = getCellNum(totalDespesasRow.getCell(c));
     saldoRow.getCell(c).value = {
       formula: `${col}${totalGeralReceitas.number}-${col}${totalDespesasRow.number}`,
+      result: Math.round((recVal - despVal) * 100) / 100,
     };
   }
   styleDataRow(saldoRow, {
