@@ -70,9 +70,11 @@ export function computeCardDueDateISO(
   const parts = txDateISO.split('-').map(Number);
   if (parts.length !== 3 || parts.some(isNaN)) return txDateISO;
   const [y, m, d] = parts;
+  const maxDayInTxMonth = new Date(y, m, 0).getDate();
+  const effectiveClosingDay = Math.min(Math.max(1, closingDay), maxDayInTxMonth);
   // Closing month (0-indexed)
   let closingMonth = m - 1;
-  if (d >= closingDay) {
+  if (d >= effectiveClosingDay) {
     closingMonth += 1;
   }
   // Due month relative to closing month
@@ -85,6 +87,28 @@ export function computeCardDueDateISO(
   const maxDayInMonth = new Date(targetYear, normMonth + 1, 0).getDate();
   const safeDay = Math.min(Math.max(1, dueDay), maxDayInMonth);
   return toISODate(new Date(targetYear, normMonth, safeDay));
+}
+
+/**
+ * Retorna a data de vencimento da fatura ATUAL do cartão (a próxima data de vencimento >= hoje).
+ * Assim, entre o dia de fechamento e o dia de vencimento, a fatura fechada continua sendo
+ * exibida como "Fatura Atual" enquanto compras feitas após o fechamento já caem na "Próxima Fatura".
+ */
+export function getActiveInvoiceDueDateISO(todayISO: string, dueDay: number): string {
+  const parts = todayISO.split('-').map(Number);
+  if (parts.length !== 3 || parts.some(isNaN)) return todayISO;
+  const [y, m, d] = parts;
+  const maxDayCur = new Date(y, m, 0).getDate();
+  const safeDueCur = Math.min(Math.max(1, dueDay), maxDayCur);
+  if (d <= safeDueCur) {
+    return toISODate(new Date(y, m - 1, safeDueCur));
+  }
+  const nextMonthDate = new Date(y, m, 1);
+  const ny = nextMonthDate.getFullYear();
+  const nm = nextMonthDate.getMonth();
+  const maxDayNext = new Date(ny, nm + 1, 0).getDate();
+  const safeDueNext = Math.min(Math.max(1, dueDay), maxDayNext);
+  return toISODate(new Date(ny, nm, safeDueNext));
 }
 
 export function generateId(prefix = 'id'): string {

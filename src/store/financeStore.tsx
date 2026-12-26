@@ -29,6 +29,7 @@ import {
   addMonthsISO,
   computeCardDueDateISO,
   generateId,
+  getActiveInvoiceDueDateISO,
   resolveCreditExpenseStatus,
 } from '../utils/formatters';
 import {
@@ -655,7 +656,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const card = data.cards.find((c) => c.id === params.cardId);
     const resolvedDueDate =
       params.dueDate ||
-      (card ? computeCardDueDateISO(todayISO, card.closingDay, card.dueDay) : todayISO);
+      (card ? getActiveInvoiceDueDateISO(todayISO, card.dueDay) : todayISO);
     const targetDueYM = resolvedDueDate.slice(0, 7);
     const cleanAmount = Math.round(Math.max(0, params.amount) * 100) / 100;
     if (cleanAmount <= 0) return;
@@ -1772,7 +1773,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const card = data.cards.find((c) => c.id === cardId);
     const isCreditCard = card?.kind === 'credit';
     const currentDueYM = card
-      ? computeCardDueDateISO(todayISO, card.closingDay, card.dueDay).slice(0, 7)
+      ? getActiveInvoiceDueDateISO(todayISO, card.dueDay).slice(0, 7)
       : todayYM;
 
     let pendingTotal = 0;
@@ -1817,7 +1818,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const card = data.cards.find((c) => c.id === cardId);
     const isCreditCard = card?.kind === 'credit';
     const baseDueISO = card
-      ? computeCardDueDateISO(todayISO, card.closingDay, card.dueDay)
+      ? getActiveInvoiceDueDateISO(todayISO, card.dueDay)
       : todayISO;
     const [baseY, baseM] = baseDueISO.split('-').map(Number);
 

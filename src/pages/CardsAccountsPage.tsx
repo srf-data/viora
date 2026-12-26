@@ -5,7 +5,7 @@ import { useFinance } from '../store/financeStore';
 import { BankCardVisual, BANK_THEMES } from '../components/BankCardVisual';
 import { VioraSelect } from '../components/ui/VioraSelect';
 import { BankInstitution, CardBrand } from '../types/finance';
-import { computeCardDueDateISO, formatBRL } from '../utils/formatters';
+import { computeCardDueDateISO, formatBRL, getActiveInvoiceDueDateISO } from '../utils/formatters';
 
 const INSTITUTIONS: BankInstitution[] = [
   'itau',
@@ -329,7 +329,7 @@ export const CardsAccountsPage: React.FC = () => {
                             type="button"
                             onClick={() => {
                               const todayISO = new Date().toISOString().slice(0, 10);
-                              const dueDate = computeCardDueDateISO(todayISO, card.closingDay, card.dueDay);
+                              const dueDate = getActiveInvoiceDueDateISO(todayISO, card.dueDay);
                               const currentDueYM = dueDate.slice(0, 7);
                               const txIds = transactions
                                 .filter((t) => {
