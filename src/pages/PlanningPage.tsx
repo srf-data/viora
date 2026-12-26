@@ -57,6 +57,7 @@ export const PlanningPage: React.FC = () => {
     cards,
     privacyMode,
     updateCategoryBudget,
+    setMonthCategoryBudgets,
     addTransaction,
     updateTransaction,
     deleteTransaction,
@@ -325,6 +326,52 @@ export const PlanningPage: React.FC = () => {
 
   const totalBudget = categoryRows.reduce((s, r) => s + r.budget, 0);
 
+  // Verifica se o mês selecionado já foi confirmado/configurado pelo usuário
+  const hasExplicitMonthBudgets = useMemo(
+    () =>
+      expenseCategories.some(
+        (c) => c.monthlyBudgets && Object.prototype.hasOwnProperty.call(c.monthlyBudgets, selectedYM)
+      ),
+    [expenseCategories, selectedYM]
+  );
+
+  const prevMonthDate = new Date(selectedYear, selectedMonth - 1, 1);
+  const prevYM = `${prevMonthDate.getFullYear()}-${String(prevMonthDate.getMonth() + 1).padStart(2, '0')}`;
+  const prevMonthBudgetTotal = useMemo(
+    () => expenseCategories.reduce((sum, c) => sum + getCategoryBudgetForMonth(c, prevYM), 0),
+    [expenseCategories, prevYM]
+  );
+
+  const handleConfirmKeepBudgets = () => {
+    const map: Record<string, number> = {};
+    for (const r of categoryRows) map[r.category.id] = r.budget;
+    setMonthCategoryBudgets(
+      selectedYM,
+      map,
+      `Previstos de ${MONTH_LABELS_PT[selectedMonth]}/${selectedYear} confirmados.`
+    );
+  };
+
+  const handleResetMonthBudgets = () => {
+    const map: Record<string, number> = {};
+    for (const c of expenseCategories) map[c.id] = 0;
+    setMonthCategoryBudgets(
+      selectedYM,
+      map,
+      `Previstos de ${MONTH_LABELS_PT[selectedMonth]}/${selectedYear} zerados.`
+    );
+  };
+
+  const handleCopyPrevMonthBudgets = () => {
+    const map: Record<string, number> = {};
+    for (const c of expenseCategories) map[c.id] = getCategoryBudgetForMonth(c, prevYM);
+    setMonthCategoryBudgets(
+      selectedYM,
+      map,
+      `Previstos copiados de ${MONTH_LABELS_PT[prevMonthDate.getMonth()]}/${prevMonthDate.getFullYear()}.`
+    );
+  };
+
   // Annual 12-month series (Jan..Dec)
   const annualSeries = useMemo(() => {
     return MONTH_LABELS_PT.map((label, idx) => {
@@ -586,6 +633,67 @@ export const PlanningPage: React.FC = () => {
               </button>
             </div>
           </div>
+
+          {/* Banner de confirmação ao virar o mês: nunca zera sem autorização do usuário */}
+          {!hasExplicitMonthBudgets && totalBudget > 0 && (
+            <div
+              className="p-3.5 rounded-2xl border flex flex-wrap items-center justify-between gap-3"
+              style={{
+                backgroundColor: 'var(--accent-soft)',
+                borderColor: 'var(--border-strong)',
+              }}
+            >
+              <div className="space-y-0.5 text-xs">
+                <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                  Previstos de {MONTH_LABELS_PT[selectedMonth]}/{selectedYear} mantidos do mês anterior ({formatBRL(totalBudget, privacyMode)})
+                </div>
+                <p className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                  O Viora não zera seu planejamento automaticamente. Você prefere manter estes valores ou zerar este mês?
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleConfirmKeepBudgets}
+                  className="px-3 py-1.5 rounded-xl text-xs font-semibold text-white cursor-pointer hover:opacity-90 transition-opacity"
+                  style={{ backgroundColor: 'var(--accent-primary)' }}
+                >
+                  Manter previstos
+                </button>
+                <button
+                  type="button"
+                  onClick={handleResetMonthBudgets}
+                  className="px-3 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer hover:bg-[var(--bg-card)] transition-colors"
+                  style={{
+                    borderColor: 'var(--border-strong)',
+                    color: 'var(--text-primary)',
+                    backgroundColor: 'var(--bg-card)',
+                  }}
+                >
+                  Zerar este mês
+                </button>
+              </div>
+            </div>
+          )}
+
+          {hasExplicitMonthBudgets && totalBudget === 0 && prevMonthBudgetTotal > 0 && (
+            <div
+              className="px-3.5 py-2.5 rounded-2xl border flex flex-wrap items-center justify-between gap-2 text-xs"
+              style={{ backgroundColor: 'var(--bg-muted)', borderColor: 'var(--border-subtle)' }}
+            >
+              <span style={{ color: 'var(--text-secondary)' }}>
+                Previstos de {MONTH_LABELS_PT[selectedMonth]}/{selectedYear} estão zerados.
+              </span>
+              <button
+                type="button"
+                onClick={handleCopyPrevMonthBudgets}
+                className="px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer"
+                style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent-secondary)' }}
+              >
+                Copiar de {MONTH_LABELS_PT[prevMonthDate.getMonth()]}/{prevMonthDate.getFullYear()} ({formatBRL(prevMonthBudgetTotal, privacyMode)})
+              </button>
+            </div>
+          )}
 
           <div className="space-y-2.5">
             {categoryRows.map(

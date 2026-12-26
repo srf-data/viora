@@ -98,8 +98,9 @@ export const MONTH_LABELS_PT = [
 
 /**
  * Retorna o valor Previsto de uma categoria para um mês específico ("YYYY-MM").
- * Meses futuros/novos começam automaticamente em 0 a menos que o usuário tenha pré-definido
- * um valor para aquele mês em `monthlyBudgets[yearMonth]`.
+ * - Se o mês já foi definido (ou explicitamente zerado) em `monthlyBudgets[yearMonth]`, usa esse valor.
+ * - Caso contrário, herda do mês configurado mais recente anterior (ou `monthlyBudget` legado)
+ *   para NUNCA resetar o planejamento sem autorização do usuário.
  */
 export function getCategoryBudgetForMonth(
   cat: { monthlyBudget?: number; monthlyBudgets?: Record<string, number> },
@@ -108,11 +109,15 @@ export function getCategoryBudgetForMonth(
   if (cat.monthlyBudgets && Object.prototype.hasOwnProperty.call(cat.monthlyBudgets, yearMonth)) {
     return Math.max(0, cat.monthlyBudgets[yearMonth] ?? 0);
   }
-  const currentYM = new Date().toISOString().slice(0, 7);
-  if (yearMonth === currentYM && !cat.monthlyBudgets && (cat.monthlyBudget ?? 0) > 0) {
-    return cat.monthlyBudget ?? 0;
+  if (cat.monthlyBudgets) {
+    const priorKeys = Object.keys(cat.monthlyBudgets)
+      .filter((k) => k < yearMonth)
+      .sort();
+    if (priorKeys.length > 0) {
+      return Math.max(0, cat.monthlyBudgets[priorKeys[priorKeys.length - 1]] ?? 0);
+    }
   }
-  return 0;
+  return Math.max(0, cat.monthlyBudget ?? 0);
 }
 
 /**

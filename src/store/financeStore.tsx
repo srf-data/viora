@@ -117,6 +117,7 @@ interface FinanceContextValue {
 
   addCategory: (cat: Omit<Category, 'id'>) => void;
   updateCategoryBudget: (categoryId: string, monthlyBudget: number, yearMonth?: string) => void;
+  setMonthCategoryBudgets: (yearMonth: string, values: Record<string, number>, toastMsg?: string) => void;
   addGoal: (goal: Omit<FinancialGoal, 'id'>) => void;
   updateGoal: (goal: FinancialGoal) => void;
   deleteGoal: (id: string) => void;
@@ -623,9 +624,19 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const toggleTransactionStatus = (id: string) => {
     setData((prev) => ({
       ...prev,
-      transactions: prev.transactions.map((t) =>
-        t.id === id ? { ...t, status: t.status === 'completed' ? 'pending' : 'completed' } : t
-      ),
+      transactions: prev.transactions.map((t) => {
+        if (t.id !== id) return t;
+        const nextStatus = t.status === 'completed' ? ('pending' as const) : ('completed' as const);
+        return {
+          ...t,
+          status: nextStatus,
+          paymentSplits: t.paymentSplits
+            ? t.paymentSplits.map((sp) =>
+                sp.method === 'credit' ? { ...sp, status: nextStatus } : sp
+              )
+            : undefined,
+        };
+      }),
     }));
   };
 
@@ -851,6 +862,33 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         };
       }),
     }));
+  };
+
+  const setMonthCategoryBudgets = (
+    yearMonth: string,
+    values: Record<string, number>,
+    toastMsg?: string
+  ) => {
+    const currentYM = new Date().toISOString().slice(0, 7);
+    setData((prev) => ({
+      ...prev,
+      categories: prev.categories.map((c) => {
+        if (c.type !== 'expense') return c;
+        const nextVal = Math.max(0, Math.round((values[c.id] ?? 0) * 100) / 100);
+        const baseMap: Record<string, number> = c.monthlyBudgets
+          ? { ...c.monthlyBudgets }
+          : (c.monthlyBudget ?? 0) > 0 && yearMonth !== currentYM
+          ? { [currentYM]: c.monthlyBudget ?? 0 }
+          : {};
+        baseMap[yearMonth] = nextVal;
+        return {
+          ...c,
+          monthlyBudgets: baseMap,
+          monthlyBudget: yearMonth === currentYM ? nextVal : c.monthlyBudget,
+        };
+      }),
+    }));
+    if (toastMsg) showToast(toastMsg);
   };
 
   const addGoal = (goal: Omit<FinancialGoal, 'id'>) => {
@@ -1783,21 +1821,46 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       : todayISO;
     const [baseY, baseM] = baseDueISO.split('-').map(Number);
 
-    const list: Array<{ monthLabel: string; amount: number }> = [];
+      const list: Array<{ monthLabel: string; amount: number }> = [];
     for (let i = 0; i < 4; i++) {
       const target = new Date(baseY, baseM - 1 + i, 1);
       const targetYM = `${target.getFullYear()}-${String(target.getMonth() + 1).padStart(2, '0')}`;
 
-      const pendingTotal = data.transactions
-        .filter((t) => {
-          if (t.cardId !== cardId || t.type !== 'expense' || t.status !== 'pending') return false;
-          if (!(t.paymentMethod === 'credit' || isCreditCard)) return false;
-          const txDueYM = card
-            ? computeCardDueDateISO(t.date, card.closingDay, card.dueDay).slice(0, 7)
-            : t.date.slice(0, 7);
-          return txDueYM === targetYM;
-        })
-        .reduce((sum, t) => sum + t.amount, 0);
+      let pendingTotal = 0;
+      for (const t of data.transactions) {
+        if (t.type !== 'expense') continue;
+        const txDueYM = card
+          ? computeCardDueDateISO(t.date, card.closingDay, card.dueDay).slice(0, 7)
+          : t.date.slice(0, 7);
+        if (txDueYM !== targetYM) continue;
+
+        if (t.paymentSplits && t.paymentSplits.length > 0) {
+          for (const sp of t.paymentSplits) {
+            if (sp.method === 'credit' && sp.cardId === cardId && (sp.status ?? t.status) === 'pending') {
+              pendingTotal += sp.amount;
+            }
+          }
+          continue;
+        }
+
+        if (t.cardId !== cardId || t.status !== 'pending') continue;
+        if (t.paymentMethod === 'debit' && !isCreditCard) continue;
+        if (!(t.paymentMethod === 'credit' || isCreditCard)) continue;
+        pendingTotal += t.amount;
+      }
+
+      if (i === 0) {
+        const partialPaid = data.transactions
+          .filter(
+            (t) =>
+              t.type === 'invoice_payment' &&
+              t.status === 'completed' &&
+              t.cardId === cardId &&
+              t.tags.includes('fatura_parcial')
+          )
+          .reduce((sum, t) => sum + t.amount, 0);
+        pendingTotal = Math.max(0, pendingTotal - partialPaid);
+      }
 
       list.push({
         monthLabel: `${monthsPt[target.getMonth()]}/${String(target.getFullYear()).slice(-2)}`,
@@ -1854,6 +1917,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         deleteCard,
         addCategory,
         updateCategoryBudget,
+        setMonthCategoryBudgets,
         addGoal,
         updateGoal,
         deleteGoal,
