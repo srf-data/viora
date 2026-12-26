@@ -1,12 +1,14 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowDown, ArrowUp, ArrowUpDown, Copy, FileSpreadsheet, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, Copy, Download, FileSpreadsheet, FileText, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 import { useFinance } from '../store/financeStore';
+import { useAuth } from '../store/authStore';
 import { VioraDatePicker } from '../components/ui/VioraDatePicker';
 import { VioraSelect } from '../components/ui/VioraSelect';
 import { PaymentMethod, Transaction, TransactionType } from '../types/finance';
-import { formatBRL, formatDateBR } from '../utils/formatters';
+import { formatBRL, formatDateBR, MONTH_LABELS_PT } from '../utils/formatters';
 import { exportPersonalControlExcel } from '../utils/personalControlExcel';
+import { exportVioraPdfReport } from '../utils/vioraPdfReport';
 
 interface TransactionsPageProps {
   onOpenQuickEntry: (mode?: 'smart' | 'manual' | 'import') => void;
@@ -21,11 +23,35 @@ export const TransactionsPage: React.FC<TransactionsPageProps> = ({ onOpenQuickE
     accounts,
     cards,
     privacyMode,
+    totalNetWorth,
     toggleTransactionStatus,
     updateTransaction,
     duplicateTransaction,
     deleteTransaction,
   } = useFinance();
+  const { user } = useAuth();
+
+  const [exportOpen, setExportOpen] = useState(false);
+  const [exportingExcel, setExportingExcel] = useState(false);
+  const exportMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!exportOpen) return;
+    const onClickOutside = (e: MouseEvent) => {
+      if (exportMenuRef.current && !exportMenuRef.current.contains(e.target as Node)) {
+        setExportOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setExportOpen(false);
+    };
+    document.addEventListener('mousedown', onClickOutside);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onClickOutside);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [exportOpen]);
 
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | 'income' | 'expense' | 'transfer'>('all');
@@ -172,28 +198,119 @@ export const TransactionsPage: React.FC<TransactionsPageProps> = ({ onOpenQuickE
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() =>
-              exportPersonalControlExcel(
-                transactions,
-                categories,
-                accounts,
-                cards,
-                new Date().getFullYear()
-              )
-            }
-            className="px-3.5 py-2 rounded-xl text-xs font-medium border flex items-center gap-1.5 cursor-pointer hover:bg-[var(--bg-hover)]/40 transition-colors"
-            style={{
-              backgroundColor: 'var(--bg-card)',
-              borderColor: 'var(--border-subtle)',
-              color: 'var(--text-secondary)',
-            }}
-            title="Exportar planilha CONTROLE FINANCEIRO PESSOAL (.xlsx) com somas por categoria e lançamentos detalhados"
-          >
-            <FileSpreadsheet size={14} style={{ color: 'var(--income)' }} />
-            Exportar Excel
-          </button>
+          <div className="relative" ref={exportMenuRef}>
+            <button
+              type="button"
+              onClick={() => setExportOpen((v) => !v)}
+              className="px-3.5 py-2 rounded-xl text-xs font-medium border flex items-center gap-1.5 cursor-pointer hover:bg-[var(--bg-hover)]/40 transition-colors"
+              style={{
+                backgroundColor: 'var(--bg-card)',
+                borderColor: exportOpen ? 'var(--accent-primary)' : 'var(--border-subtle)',
+                color: 'var(--text-secondary)',
+              }}
+            >
+              <Download size={14} style={{ color: 'var(--accent-secondary)' }} />
+              {exportingExcel ? 'Gerando...' : 'Exportar'}
+              <ChevronDown size={13} className={`transition-transform ${exportOpen ? 'rotate-180' : ''}`} />
+            </button>
+
+            {exportOpen && (
+              <div
+                className="absolute right-0 mt-2 w-64 rounded-2xl border p-1.5 shadow-2xl z-50 space-y-0.5 animate-fade-up"
+                style={{
+                  backgroundColor: 'var(--bg-card)',
+                  borderColor: 'var(--border-strong)',
+                }}
+              >
+                <button
+                  type="button"
+                  disabled={exportingExcel}
+                  onClick={async () => {
+                    setExportOpen(false);
+                    setExportingExcel(true);
+                    try {
+                      await exportPersonalControlExcel(
+                        transactions,
+                        categories,
+                        accounts,
+                        cards,
+                        new Date().getFullYear()
+                      );
+                    } finally {
+                      setExportingExcel(false);
+                    }
+                  }}
+                  className="w-full px-3 py-2.5 rounded-xl text-left flex items-start gap-2.5 hover:bg-[var(--bg-muted)] transition-colors cursor-pointer"
+                >
+                  <FileSpreadsheet size={16} className="mt-0.5 shrink-0" style={{ color: 'var(--income)' }} />
+                  <div>
+                    <div className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
+                      Planilha Excel (.xlsx)
+                    </div>
+                    <div className="text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+                      Estilo Viora roxo com fórmulas e somas
+                    </div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExportOpen(false);
+                    const now = new Date();
+                    const ym = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+                    exportVioraPdfReport({
+                      transactions,
+                      categories,
+                      accounts,
+                      cards,
+                      totalNetWorth,
+                      userName: user?.name,
+                      periodKey: ym,
+                    });
+                  }}
+                  className="w-full px-3 py-2.5 rounded-xl text-left flex items-start gap-2.5 hover:bg-[var(--bg-muted)] transition-colors cursor-pointer"
+                >
+                  <FileText size={16} className="mt-0.5 shrink-0" style={{ color: 'var(--accent-secondary)' }} />
+                  <div>
+                    <div className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
+                      PDF — Relatório Mensal ({MONTH_LABELS_PT[new Date().getMonth()]}/{new Date().getFullYear()})
+                    </div>
+                    <div className="text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+                      Histórico mensal no design da Viora
+                    </div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExportOpen(false);
+                    exportVioraPdfReport({
+                      transactions,
+                      categories,
+                      accounts,
+                      cards,
+                      totalNetWorth,
+                      userName: user?.name,
+                      periodKey: String(new Date().getFullYear()),
+                    });
+                  }}
+                  className="w-full px-3 py-2.5 rounded-xl text-left flex items-start gap-2.5 hover:bg-[var(--bg-muted)] transition-colors cursor-pointer"
+                >
+                  <FileText size={16} className="mt-0.5 shrink-0" style={{ color: 'var(--accent-primary)' }} />
+                  <div>
+                    <div className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
+                      PDF — Relatório Anual ({new Date().getFullYear()})
+                    </div>
+                    <div className="text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+                      Resumo completo do ano em PDF
+                    </div>
+                  </div>
+                </button>
+              </div>
+            )}
+          </div>
           <button
             onClick={() => onOpenQuickEntry('import')}
             className="px-3.5 py-2 rounded-xl text-xs font-medium border cursor-pointer"
