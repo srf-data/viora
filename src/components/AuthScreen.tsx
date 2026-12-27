@@ -3,6 +3,7 @@ import { ArrowRight, Eye, EyeOff, Loader2, Lock, Mail, Moon, ShieldCheck, Sparkl
 import { useAuth } from '../store/authStore';
 import { useFinance } from '../store/financeStore';
 import { VioraLogo } from './VioraLogo';
+import { LegalModal } from './LegalModal';
 
 export const AuthScreen: React.FC = () => {
   const { login, register, verifyEmailToken, resendVerificationEmail, isCloudMode } = useAuth();
@@ -15,6 +16,9 @@ export const AuthScreen: React.FC = () => {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [otpToken, setOtpToken] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [acceptedLgpd, setAcceptedLgpd] = useState(false);
+  const [legalModalOpen, setLegalModalOpen] = useState(false);
+  const [legalTab, setLegalTab] = useState<'privacy' | 'terms'>('privacy');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
@@ -40,6 +44,10 @@ export const AuthScreen: React.FC = () => {
       } else {
         if (password !== confirmPassword) {
           setError('As senhas não coincidem.');
+          return;
+        }
+        if (!acceptedLgpd) {
+          setError('Você precisa aceitar os Termos de Uso e a Política de Privacidade (LGPD) para criar sua conta.');
           return;
         }
         const res = await register(name, email, password);
@@ -126,7 +134,7 @@ export const AuthScreen: React.FC = () => {
               { label: 'Lançamento natural', desc: 'Digite como fala e confirme em 1 clique' },
               { label: 'Cartões & Faturas', desc: '9 bancos brasileiros com projeção real' },
               { label: 'Controle & Metas', desc: 'Previsto × Realizado e Independenciômetro' },
-              { label: '100% Privado', desc: 'Seus dados salvos localmente por conta' },
+              { label: 'Privacidade & LGPD', desc: 'Isolamento total por conta (RLS) e criptografia' },
             ].map((feat) => (
               <div
                 key={feat.label}
@@ -370,33 +378,81 @@ export const AuthScreen: React.FC = () => {
               </div>
 
               {mode === 'register' && (
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
-                    Confirmar senha
-                  </label>
-                  <div className="relative">
-                    <Lock
-                      size={16}
-                      className="absolute left-3.5 top-1/2 -translate-y-1/2"
-                      style={{ color: 'var(--text-muted)' }}
-                    />
-                    <input
-                      type={showPassword ? 'text' : 'password'}
-                      required
-                      minLength={6}
-                      value={confirmPassword}
-                      onChange={(e) => setConfirmPassword(e.target.value)}
-                      placeholder="Repita sua senha"
-                      className="viora-input w-full pl-10 pr-3.5 py-2.5 text-sm"
-                    />
+                <>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+                      Confirmar senha
+                    </label>
+                    <div className="relative">
+                      <Lock
+                        size={16}
+                        className="absolute left-3.5 top-1/2 -translate-y-1/2"
+                        style={{ color: 'var(--text-muted)' }}
+                      />
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        required
+                        minLength={6}
+                        value={confirmPassword}
+                        onChange={(e) => setConfirmPassword(e.target.value)}
+                        placeholder="Repita sua senha"
+                        className="viora-input w-full pl-10 pr-3.5 py-2.5 text-sm"
+                      />
+                    </div>
                   </div>
-                </div>
+
+                  {/* Consentimento obrigatório LGPD */}
+                  <label
+                    className="flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer select-none text-[11.5px] leading-snug"
+                    style={{
+                      backgroundColor: 'var(--bg-muted)',
+                      borderColor: acceptedLgpd ? 'var(--accent-primary)' : 'var(--border-subtle)',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={acceptedLgpd}
+                      onChange={(e) => setAcceptedLgpd(e.target.checked)}
+                      className="mt-0.5 accent-violet-500 rounded cursor-pointer shrink-0"
+                    />
+                    <span>
+                      Li e concordo com os{' '}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          setLegalTab('terms');
+                          setLegalModalOpen(true);
+                        }}
+                        className="font-semibold underline cursor-pointer"
+                        style={{ color: 'var(--accent-secondary)' }}
+                      >
+                        Termos de Uso
+                      </button>{' '}
+                      e a{' '}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          setLegalTab('privacy');
+                          setLegalModalOpen(true);
+                        }}
+                        className="font-semibold underline cursor-pointer"
+                        style={{ color: 'var(--accent-secondary)' }}
+                      >
+                        Política de Privacidade (LGPD)
+                      </button>
+                      . Meus dados são isolados e privados.
+                    </span>
+                  </label>
+                </>
               )}
 
               <button
                 type="submit"
-                disabled={submitting}
-                className="w-full py-2.5 px-4 rounded-xl text-sm font-semibold text-white flex items-center justify-center gap-2 transition-opacity hover:opacity-95 disabled:opacity-60 cursor-pointer"
+                disabled={submitting || (mode === 'register' && !acceptedLgpd)}
+                className="w-full py-2.5 px-4 rounded-xl text-sm font-semibold text-white flex items-center justify-center gap-2 transition-opacity hover:opacity-95 disabled:opacity-55 cursor-pointer"
                 style={{ backgroundColor: 'var(--accent-primary)' }}
               >
                 {submitting ? (
@@ -412,15 +468,47 @@ export const AuthScreen: React.FC = () => {
               )}
             </form>
 
-            {isCloudMode && (
-              <div className="flex items-center justify-center gap-1.5 text-[11px]" style={{ color: 'var(--income)' }}>
-                <ShieldCheck size={13} />
-                <span>Autenticação segura & criptografada (Supabase)</span>
+            <div className="space-y-2 pt-1">
+              {isCloudMode && (
+                <div className="flex items-center justify-center gap-1.5 text-[11px]" style={{ color: 'var(--income)' }}>
+                  <ShieldCheck size={13} />
+                  <span>Dados isolados por conta (RLS) · Protegido pela LGPD</span>
+                </div>
+              )}
+              <div className="flex items-center justify-center gap-3 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLegalTab('privacy');
+                    setLegalModalOpen(true);
+                  }}
+                  className="hover:underline cursor-pointer"
+                >
+                  Política de Privacidade (LGPD)
+                </button>
+                <span>•</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLegalTab('terms');
+                    setLegalModalOpen(true);
+                  }}
+                  className="hover:underline cursor-pointer"
+                >
+                  Termos de Uso
+                </button>
               </div>
-            )}
+            </div>
           </div>
         </div>
       </div>
+
+      <LegalModal
+        open={legalModalOpen}
+        tab={legalTab}
+        onChangeTab={setLegalTab}
+        onClose={() => setLegalModalOpen(false)}
+      />
     </div>
   );
 };

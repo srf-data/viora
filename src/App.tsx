@@ -13,6 +13,7 @@ import {
   Moon,
   RotateCcw,
   Search,
+  ShieldCheck,
   Sparkles,
   Sun,
   Trash2,
@@ -26,6 +27,7 @@ import { NavIcon } from './components/NavIcons';
 import { AppBootSkeleton, DashboardSkeleton } from './components/ui/VioraSkeleton';
 import { QuickEntryModal } from './components/SmartEntryBar';
 import { CommandPalette } from './components/CommandPalette';
+import { LegalModal } from './components/LegalModal';
 import { DashboardPage } from './pages/DashboardPage';
 import { TransactionsPage } from './pages/TransactionsPage';
 import { CardsAccountsPage } from './pages/CardsAccountsPage';
@@ -124,6 +126,8 @@ const VioraShell: React.FC = () => {
   const [cmdOpen, setCmdOpen] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
+  const [legalOpen, setLegalOpen] = useState(false);
+  const [legalTab, setLegalTab] = useState<'privacy' | 'terms'>('privacy');
   const profileMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -466,6 +470,17 @@ const VioraShell: React.FC = () => {
                   <button
                     onClick={() => {
                       setProfileMenuOpen(false);
+                      setLegalTab('privacy');
+                      setLegalOpen(true);
+                    }}
+                    className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs hover:bg-[var(--bg-hover)] cursor-pointer"
+                  >
+                    <ShieldCheck size={14} style={{ color: 'var(--income)' }} />
+                    Privacidade (LGPD) &amp; Termos
+                  </button>
+                  <button
+                    onClick={() => {
+                      setProfileMenuOpen(false);
                       setConfirmClearOpen(true);
                     }}
                     className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs hover:bg-[var(--bg-hover)] cursor-pointer"
@@ -679,6 +694,12 @@ const VioraShell: React.FC = () => {
           </button>
         </div>
       )}
+      <LegalModal
+        open={legalOpen}
+        tab={legalTab}
+        onChangeTab={setLegalTab}
+        onClose={() => setLegalOpen(false)}
+      />
     </div>
   );
 };

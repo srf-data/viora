@@ -143,7 +143,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         email: cleanEmail,
         password,
         options: {
-          data: { full_name: cleanName },
+          data: {
+            full_name: cleanName,
+            lgpd_accepted_at: new Date().toISOString(),
+            lgpd_version: '1.0',
+          },
         },
       });
       if (error) {
