@@ -10,6 +10,7 @@ import {
   NavSection,
   OperationalCostState,
   OptionTrade,
+  PendingOpenFinanceTx,
   PluggyConfig,
   PluggySyncResponse,
   PluggySyncResult,
@@ -192,7 +193,13 @@ interface FinanceContextValue {
 
   pluggyConfig?: PluggyConfig;
   setPluggyConfig: (cfg: PluggyConfig | undefined) => void;
-  applyPluggySync: (payload: PluggySyncResponse) => PluggySyncResult;
+  applyPluggySync: (
+    payload: PluggySyncResponse,
+    options?: { sendNewTxsToReview?: boolean }
+  ) => PluggySyncResult;
+  pendingPluggyReview: PendingOpenFinanceTx[];
+  confirmPluggyReview: (selected: PendingOpenFinanceTx[], dismissedPluggyIds: string[]) => void;
+  clearPluggyReview: () => void;
 
   cloudLoading: boolean;
   syncStatus: 'local' | 'syncing' | 'synced' | 'error';
@@ -301,6 +308,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     Array<{ transactions?: Transaction[]; investments?: InvestmentAsset[] }>
   >([]);
   const [toast, setToast] = useState<ToastMessage | null>(null);
+  const [pendingPluggyReview, setPendingPluggyReview] = useState<PendingOpenFinanceTx[]>([]);
 
   // Sync theme to document root
   useEffect(() => {
@@ -984,13 +992,18 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setData((prev) => ({ ...prev, pluggyConfig: cfg }));
   };
 
-  const applyPluggySync = (payload: PluggySyncResponse): PluggySyncResult => {
+  const applyPluggySync = (
+    payload: PluggySyncResponse,
+    options?: { sendNewTxsToReview?: boolean }
+  ): PluggySyncResult => {
+    const sendToReview = options?.sendNewTxsToReview !== false;
     let addedAccounts = 0;
     let updatedAccounts = 0;
     let addedCards = 0;
     let addedTransactions = 0;
     let skippedDuplicates = 0;
     let syncedInvestments = 0;
+    const queuedForReview: PendingOpenFinanceTx[] = [];
 
     const inferPluggyCategory = (
       type: 'income' | 'expense',
@@ -1083,7 +1096,11 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         );
         if (existingIdx >= 0) {
           const ex = nextAccounts[existingIdx];
-          nextAccounts[existingIdx] = { ...ex, pluggyId: pAcc.pluggyId };
+          nextAccounts[existingIdx] = {
+            ...ex,
+            name: ex.name.length > 26 ? pAcc.name : ex.name,
+            pluggyId: pAcc.pluggyId,
+          };
           pluggyAccIdToVioraAccId.set(pAcc.pluggyId, ex.id);
           updatedAccounts += 1;
         } else {
@@ -1142,8 +1159,9 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         }
       }
 
-      // 3. Merge Transactions (strict deduplication by pluggy:<id> tag + fingerprint)
+      // 3. Merge Transactions (strict deduplication by pluggy:<id> tag, dismissed IDs, and ±2-day same-amount match)
       const existingPluggyTags = new Set<string>();
+      const dismissedSet = new Set<string>(prev.pluggyConfig?.dismissedPluggyIds ?? []);
       const existingFingerprints = new Set<string>();
       for (const t of prev.transactions) {
         for (const tag of t.tags ?? []) {
@@ -1153,12 +1171,30 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         existingFingerprints.add(fp);
       }
 
+      const dayDiff = (isoA: string, isoB: string) => {
+        const a = new Date(`${isoA}T12:00:00`).getTime();
+        const b = new Date(`${isoB}T12:00:00`).getTime();
+        return Math.abs(a - b) / (1000 * 60 * 60 * 24);
+      };
+
       const newTxs: Transaction[] = [];
       const nowIso = new Date().toISOString();
       for (const pTx of payload.transactions ?? []) {
         const pTag = `pluggy:${pTx.pluggyId}`;
-        const fp = `${pTx.date}|${pTx.type}|${Math.round(pTx.amount * 100)}|${normText(pTx.description).slice(0, 18)}`;
-        if (existingPluggyTags.has(pTag) || existingFingerprints.has(fp)) {
+        const pCents = Math.round(pTx.amount * 100);
+        const fp = `${pTx.date}|${pTx.type}|${pCents}|${normText(pTx.description).slice(0, 18)}`;
+        const matchesManual = prev.transactions.some(
+          (t) =>
+            t.type === pTx.type &&
+            Math.round(t.amount * 100) === pCents &&
+            dayDiff(t.date, pTx.date) <= 2
+        );
+        if (
+          existingPluggyTags.has(pTag) ||
+          dismissedSet.has(pTx.pluggyId) ||
+          existingFingerprints.has(fp) ||
+          matchesManual
+        ) {
           skippedDuplicates += 1;
           continue;
         }
@@ -1184,30 +1220,50 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
             ? resolveCreditExpenseStatus(pTx.date, linkedCard)
             : pTx.status;
 
-        newTxs.push({
-          id: generateId('tx'),
-          description: pTx.description,
-          amount: Math.round(pTx.amount * 100) / 100,
-          type: pTx.type,
-          categoryId: inferPluggyCategory(pTx.type, pTx.description, pTx.categoryHint),
-          date: pTx.date,
-          status,
-          paymentMethod: pm,
-          accountId: linkedAccId,
-          cardId: linkedCardId,
-          merchant: pTx.merchant,
-          tags: ['open_finance', pTag],
-          notes: `Sincronizado via Open Finance (${pTx.bankName})`,
-          installment:
-            pTx.installmentNumber && pTx.totalInstallments && pTx.totalInstallments > 1
-              ? {
-                  current: pTx.installmentNumber,
-                  total: pTx.totalInstallments,
-                  groupId: `pluggy_grp_${pTx.pluggyAccountId}_${normText(pTx.description).slice(0, 12)}`,
-                }
-              : undefined,
-          createdAt: nowIso,
-        });
+        const instObj =
+          pTx.installmentNumber && pTx.totalInstallments && pTx.totalInstallments > 1
+            ? {
+                current: pTx.installmentNumber,
+                total: pTx.totalInstallments,
+                groupId: `pluggy_grp_${pTx.pluggyAccountId}_${normText(pTx.description).slice(0, 12)}`,
+              }
+            : undefined;
+
+        if (sendToReview) {
+          queuedForReview.push({
+            pluggyId: pTx.pluggyId,
+            description: pTx.description,
+            amount: Math.round(pTx.amount * 100) / 100,
+            type: pTx.type,
+            categoryId: inferPluggyCategory(pTx.type, pTx.description, pTx.categoryHint),
+            date: pTx.date,
+            status,
+            paymentMethod: pm,
+            accountId: linkedAccId,
+            cardId: linkedCardId,
+            bankName: pTx.bankName,
+            merchant: pTx.merchant,
+            installment: instObj,
+          });
+        } else {
+          newTxs.push({
+            id: generateId('tx'),
+            description: pTx.description,
+            amount: Math.round(pTx.amount * 100) / 100,
+            type: pTx.type,
+            categoryId: inferPluggyCategory(pTx.type, pTx.description, pTx.categoryHint),
+            date: pTx.date,
+            status,
+            paymentMethod: pm,
+            accountId: linkedAccId,
+            cardId: linkedCardId,
+            merchant: pTx.merchant,
+            tags: ['open_finance', pTag],
+            notes: `Sincronizado via Open Finance (${pTx.bankName})`,
+            installment: instObj,
+            createdAt: nowIso,
+          });
+        }
         addedTransactions += 1;
       }
 
@@ -1286,10 +1342,14 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       };
     });
 
-    showToast(
-      `Open Finance sincronizado: +${addedTransactions} lançamento(s), ${syncedInvestments} investimento(s).`,
-      addedTransactions > 0
-    );
+    if (queuedForReview.length > 0) {
+      setPendingPluggyReview(queuedForReview);
+    } else {
+      showToast(
+        `Open Finance sincronizado: contas e ${syncedInvestments} investimento(s) atualizados.`,
+        false
+      );
+    }
 
     return {
       addedAccounts,
@@ -1300,6 +1360,48 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       syncedInvestments,
     };
   };
+
+  const confirmPluggyReview = (selected: PendingOpenFinanceTx[], dismissedPluggyIds: string[]) => {
+    const nowIso = new Date().toISOString();
+    const created: Transaction[] = selected.map((item) => ({
+      id: generateId('tx'),
+      description: item.description.trim() || 'Movimentação',
+      amount: item.amount,
+      type: item.type,
+      categoryId: item.categoryId,
+      date: item.date,
+      status: item.status,
+      paymentMethod: item.paymentMethod,
+      accountId: item.accountId,
+      cardId: item.cardId,
+      merchant: item.merchant,
+      tags: ['open_finance', `pluggy:${item.pluggyId}`],
+      notes: `Sincronizado via Open Finance (${item.bankName})`,
+      installment: item.installment,
+      createdAt: nowIso,
+    }));
+
+    setData((prev) => {
+      if (created.length > 0) pushUndo(prev.transactions);
+      const mergedDismissed = Array.from(
+        new Set([...(prev.pluggyConfig?.dismissedPluggyIds ?? []), ...dismissedPluggyIds])
+      ).slice(-500);
+      return {
+        ...prev,
+        transactions: [...created, ...prev.transactions],
+        pluggyConfig: prev.pluggyConfig
+          ? { ...prev.pluggyConfig, dismissedPluggyIds: mergedDismissed }
+          : undefined,
+      };
+    });
+
+    setPendingPluggyReview([]);
+    if (created.length > 0) {
+      showToast(`${created.length} lançamento(s) do Open Finance adicionado(s) com sucesso.`, true);
+    }
+  };
+
+  const clearPluggyReview = () => setPendingPluggyReview([]);
 
   const addSavedPlace = (name: string, defaultCategoryId?: string) => {
     const clean = name.trim();
@@ -2286,6 +2388,9 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         pluggyConfig: data.pluggyConfig,
         setPluggyConfig,
         applyPluggySync,
+        pendingPluggyReview,
+        confirmPluggyReview,
+        clearPluggyReview,
         cloudLoading,
         syncStatus,
         totalInvestmentsValue,

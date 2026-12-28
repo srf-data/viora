@@ -140,8 +140,12 @@ export const OpenFinanceModal: React.FC<OpenFinanceModalProps> = ({ open, onClos
         setItemWarnings(payload.errors);
       }
 
-      const summary = applyPluggySync(payload);
+      const summary = applyPluggySync(payload, { sendNewTxsToReview: true });
       setResult(summary);
+      // Auto-close smoothly after showing the animated synced state
+      setTimeout(() => {
+        onClose();
+      }, 1550);
     } catch {
       setError('Não foi possível conectar ao servidor de sincronização agora. Tente novamente.');
     } finally {
@@ -253,23 +257,38 @@ export const OpenFinanceModal: React.FC<OpenFinanceModalProps> = ({ open, onClos
 
           {result && (
             <div
-              className="p-3.5 rounded-xl border text-xs space-y-1"
+              className="p-5 rounded-2xl border text-center space-y-2.5 animate-fade-up"
               style={{
                 backgroundColor: 'var(--income-soft)',
-                borderColor: 'rgba(52,211,153,0.32)',
-                color: 'var(--income)',
+                borderColor: 'rgba(52,211,153,0.35)',
               }}
             >
-              <div className="font-semibold flex items-center gap-1.5">
-                <CheckCircle2 size={14} /> Sincronização concluída com sucesso!
+              <div className="relative w-12 h-12 mx-auto flex items-center justify-center">
+                <span
+                  className="absolute inset-0 rounded-full animate-ping opacity-30"
+                  style={{ backgroundColor: 'var(--income)' }}
+                />
+                <span
+                  className="relative w-12 h-12 rounded-full flex items-center justify-center text-white shadow-lg"
+                  style={{ backgroundColor: 'var(--income)' }}
+                >
+                  <CheckCircle2 size={24} />
+                </span>
               </div>
-              <div className="text-[11px]" style={{ color: 'var(--text-primary)' }}>
-                • Contas: <strong>+{result.addedAccounts}</strong> nova(s),{' '}
-                <strong>{result.updatedAccounts}</strong> atualizada(s) · Cartões:{' '}
-                <strong>+{result.addedCards}</strong>
-                <br />• Movimentações: <strong>+{result.addedTransactions}</strong> nova(s) (
-                {result.skippedDuplicates} duplicada(s) ignorada(s))
-                <br />• Investimentos sincronizados: <strong>{result.syncedInvestments}</strong>
+              <div className="font-display text-sm font-bold" style={{ color: 'var(--income)' }}>
+                Bancos sincronizados com sucesso!
+              </div>
+              <div className="text-[11px] leading-relaxed" style={{ color: 'var(--text-primary)' }}>
+                Contas atualizadas: <strong>{result.addedAccounts + result.updatedAccounts}</strong> · Cartões:{' '}
+                <strong>+{result.addedCards}</strong> · Investimentos: <strong>{result.syncedInvestments}</strong>
+                <br />
+                {result.addedTransactions > 0 ? (
+                  <>
+                    <strong>{result.addedTransactions} novo(s) lançamento(s)</strong> encontrado(s) — abrindo tela para escolher categorias...
+                  </>
+                ) : (
+                  <>Tudo em dia! Nenhuma movimentação nova pendente.</>
+                )}
               </div>
             </div>
           )}

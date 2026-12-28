@@ -245,6 +245,27 @@ export interface PluggyConfig {
   clientSecret: string;
   itemIds: Array<{ id: string; label?: string }>;
   lastSyncedAt?: string;
+  dismissedPluggyIds?: string[];
+}
+
+export interface PendingOpenFinanceTx {
+  pluggyId: string;
+  description: string;
+  amount: number;
+  type: 'income' | 'expense';
+  categoryId: string;
+  date: string;
+  status: TransactionStatus;
+  paymentMethod: PaymentMethod;
+  accountId?: string;
+  cardId?: string;
+  bankName: string;
+  merchant?: string;
+  installment?: {
+    current: number;
+    total: number;
+    groupId: string;
+  };
 }
 
 export interface PluggySyncResponse {

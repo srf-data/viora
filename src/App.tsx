@@ -28,6 +28,7 @@ import { AppBootSkeleton, DashboardSkeleton } from './components/ui/VioraSkeleto
 import { QuickEntryModal } from './components/SmartEntryBar';
 import { CommandPalette } from './components/CommandPalette';
 import { LegalModal } from './components/LegalModal';
+import { OpenFinanceReviewModal } from './components/OpenFinanceReviewModal';
 import { DashboardPage } from './pages/DashboardPage';
 import { TransactionsPage } from './pages/TransactionsPage';
 import { CardsAccountsPage } from './pages/CardsAccountsPage';
@@ -102,7 +103,7 @@ const VioraAiSparkIcon: React.FC<{ size?: number; className?: string; variant?: 
 };
 
 const VioraShell: React.FC = () => {
-  const { user, authLoading, logout } = useAuth();
+  const { user, authLoading, logout, getAccessToken } = useAuth();
   const {
     theme,
     toggleTheme,
@@ -117,6 +118,8 @@ const VioraShell: React.FC = () => {
     clearAllData,
     cloudLoading,
     syncStatus,
+    pluggyConfig,
+    applyPluggySync,
   } = useFinance();
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -129,6 +132,48 @@ const VioraShell: React.FC = () => {
   const [legalOpen, setLegalOpen] = useState(false);
   const [legalTab, setLegalTab] = useState<'privacy' | 'terms'>('privacy');
   const profileMenuRef = useRef<HTMLDivElement>(null);
+  const autoSyncedSessionRef = useRef(false);
+
+  // Auto-sync Open Finance in background when user opens the app (if configured & > 10 min since last sync)
+  useEffect(() => {
+    if (!user || cloudLoading || autoSyncedSessionRef.current) return;
+    if (!pluggyConfig?.clientId || !pluggyConfig?.clientSecret || !pluggyConfig?.itemIds?.length) return;
+
+    const lastMs = pluggyConfig.lastSyncedAt ? new Date(pluggyConfig.lastSyncedAt).getTime() : 0;
+    const tenMinMs = 10 * 60 * 1000;
+    if (Date.now() - lastMs < tenMinMs) {
+      autoSyncedSessionRef.current = true;
+      return;
+    }
+
+    autoSyncedSessionRef.current = true;
+    (async () => {
+      try {
+        const token = await getAccessToken();
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (token) headers.Authorization = `Bearer ${token}`;
+        const fromDate = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+        const resp = await fetch('/api/pluggy-sync', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            clientId: pluggyConfig.clientId,
+            clientSecret: pluggyConfig.clientSecret,
+            itemIds: pluggyConfig.itemIds.map((it) => it.id),
+            fromDate,
+            syncAccounts: true,
+            syncTransactions: true,
+            syncInvestments: true,
+          }),
+        });
+        if (!resp.ok) return;
+        const payload = await resp.json();
+        applyPluggySync(payload, { sendNewTxsToReview: true });
+      } catch {
+        // Silent background sync; user can still trigger manual sync anytime
+      }
+    })();
+  }, [user, cloudLoading, pluggyConfig, getAccessToken, applyPluggySync]);
 
   useEffect(() => {
     if (!profileMenuOpen) return;
@@ -700,6 +745,8 @@ const VioraShell: React.FC = () => {
         onChangeTab={setLegalTab}
         onClose={() => setLegalOpen(false)}
       />
+
+      <OpenFinanceReviewModal />
     </div>
   );
 };

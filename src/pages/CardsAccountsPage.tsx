@@ -659,22 +659,24 @@ export const CardsAccountsPage: React.FC = () => {
         </h3>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {accounts.map((acc) => (
-            <div key={acc.id} className="viora-card p-4 flex items-center justify-between">
-              <div className="flex items-center gap-3">
+            <div key={acc.id} className="viora-card p-4 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0 flex-1">
                 <div
-                  className="w-10 h-10 rounded-xl flex items-center justify-center font-display font-bold text-xs text-white"
+                  className="w-10 h-10 rounded-xl flex items-center justify-center font-display font-bold text-xs text-white shrink-0"
                   style={{ backgroundColor: BANK_THEMES[acc.institution].bgTo }}
                 >
                   {BANK_THEMES[acc.institution].mark.slice(0, 3).toUpperCase()}
                 </div>
-                <div>
-                  <div className="text-sm font-semibold">{acc.name}</div>
-                  <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                <div className="min-w-0 flex-1">
+                  <div className="text-sm font-semibold truncate" title={acc.name}>
+                    {acc.name}
+                  </div>
+                  <div className="text-[11px] truncate" style={{ color: 'var(--text-muted)' }}>
                     {BANK_THEMES[acc.institution].label}
                   </div>
                 </div>
               </div>
-              <div className="text-right">
+              <div className="text-right shrink-0">
                 <div className="font-display text-sm font-bold tabular-nums">
                   {formatBRL(getAccountBalance(acc.id), privacyMode)}
                 </div>

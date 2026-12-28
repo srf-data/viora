@@ -34,6 +34,22 @@ function mapConnectorToInstitution(name: string): string {
   return 'outro';
 }
 
+function friendlyAccountName(rawName: string, institution: string, isCard: boolean): string {
+  const map: Record<string, string> = {
+    nubank: isCard ? 'Nubank' : 'Conta Nubank',
+    itau: isCard ? 'Itaú' : 'Conta Itaú',
+    btg: isCard ? 'BTG Pactual' : 'Conta BTG',
+    inter: isCard ? 'Inter' : 'Conta Inter',
+    santander: isCard ? 'Santander' : 'Conta Santander',
+    bradesco: isCard ? 'Bradesco' : 'Conta Bradesco',
+    bb: isCard ? 'Banco do Brasil' : 'Conta BB',
+    caixa: isCard ? 'Caixa' : 'Conta Caixa',
+    c6: isCard ? 'C6 Bank' : 'Conta C6',
+  };
+  if (institution !== 'outro' && map[institution]) return map[institution];
+  return rawName.length > 26 ? `${rawName.slice(0, 25).trim()}…` : rawName;
+}
+
 async function pluggyFetch(path: string, apiKey: string) {
   const resp = await fetch(`${PLUGGY_API_BASE}${path}`, {
     headers: {
@@ -247,7 +263,7 @@ export default async function handler(req: any, res: any) {
               normalizedCards.push({
                 pluggyId: String(acc.id),
                 itemId,
-                name: acc.marketingName || acc.name || bankName,
+                name: friendlyAccountName(acc.marketingName || acc.name || bankName, accInst, true),
                 institution: accInst,
                 brand,
                 limit: Math.max(0, Number(acc.creditData?.creditLimit) || 5000),
@@ -261,7 +277,7 @@ export default async function handler(req: any, res: any) {
             normalizedAccounts.push({
               pluggyId: String(acc.id),
               itemId,
-              name: acc.marketingName || acc.name || bankName,
+              name: friendlyAccountName(acc.marketingName || acc.name || bankName, accInst, false),
               institution: accInst,
               subtype: String(acc.subtype || 'CHECKING_ACCOUNT').toLowerCase().includes('saving')
                 ? 'savings'
