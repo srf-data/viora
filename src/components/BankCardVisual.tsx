@@ -246,76 +246,48 @@ export const BankBrandBadge: React.FC<{ institution: BankInstitution; size?: num
     case 'nubank':
       return (
         <div
-          className="rounded-xl flex items-center justify-center shrink-0 shadow-sm"
-          style={{ width: s, height: s, background: 'linear-gradient(135deg, #820AD1 0%, #6107A8 100%)' }}
+          className="rounded-xl flex items-center justify-center shrink-0 shadow-sm bg-white border border-black/5 overflow-hidden"
+          style={{ width: s, height: s, padding: `${Math.round(size * 0.14)}px` }}
           aria-label="Nubank"
         >
-          <svg width={size * 0.62} height={size * 0.62} viewBox="0 0 40 24" fill="none">
-            <path
-              d="M3 20V9.5C3 5.9 5.6 3.5 9 3.5C12.4 3.5 15 5.9 15 9.5V20M15 20V9.5C15 5.9 17.6 3.5 21 3.5"
-              stroke="#FFFFFF"
-              strokeWidth="3.2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-            <path
-              d="M23 4V14.5C23 18.1 25.6 20.5 29 20.5C32.4 20.5 35 18.1 35 14.5V4"
-              stroke="#FFFFFF"
-              strokeWidth="3.2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
+          <img
+            src="/banks/nubank.png"
+            alt="Nubank"
+            className="w-full h-full object-contain select-none"
+            draggable={false}
+          />
         </div>
       );
 
     case 'itau':
       return (
         <div
-          className="rounded-xl flex items-center justify-center shrink-0 shadow-sm"
-          style={{ width: s, height: s, background: 'linear-gradient(135deg, #FF6D00 0%, #EC7000 100%)' }}
+          className="rounded-xl flex items-center justify-center shrink-0 shadow-sm overflow-hidden"
+          style={{ width: s, height: s }}
           aria-label="Itaú"
         >
-          <svg width={size * 0.72} height={size * 0.72} viewBox="0 0 40 40" fill="none">
-            <rect x="3" y="3" width="34" height="34" rx="8" fill="#003399" />
-            <text
-              x="20"
-              y="26"
-              textAnchor="middle"
-              fill="#FFD500"
-              fontFamily="Inter, system-ui, sans-serif"
-              fontWeight="800"
-              fontSize="13.5"
-              letterSpacing="-0.5"
-            >
-              itaú
-            </text>
-          </svg>
+          <img
+            src="/banks/itau.png"
+            alt="Itaú"
+            className="w-full h-full object-cover select-none"
+            draggable={false}
+          />
         </div>
       );
 
     case 'btg':
       return (
         <div
-          className="rounded-xl flex items-center justify-center shrink-0 shadow-sm"
-          style={{ width: s, height: s, background: 'linear-gradient(135deg, #001E62 0%, #0A2E7A 100%)' }}
+          className="rounded-xl flex items-center justify-center shrink-0 shadow-sm bg-white border border-black/5 overflow-hidden"
+          style={{ width: s, height: s, padding: `${Math.round(size * 0.1)}px` }}
           aria-label="BTG Pactual"
         >
-          <svg width={size * 0.74} height={size * 0.74} viewBox="0 0 40 40" fill="none">
-            <text
-              x="20"
-              y="22"
-              textAnchor="middle"
-              fill="#FFFFFF"
-              fontFamily="Inter, system-ui, sans-serif"
-              fontWeight="800"
-              fontSize="12"
-              letterSpacing="0.4"
-            >
-              btg
-            </text>
-            <rect x="9" y="26" width="22" height="2" rx="1" fill="#60A5FA" />
-          </svg>
+          <img
+            src="/banks/btg.png"
+            alt="BTG Pactual"
+            className="w-full h-full object-contain select-none"
+            draggable={false}
+          />
         </div>
       );
 
