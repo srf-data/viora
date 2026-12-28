@@ -235,3 +235,185 @@ export const BankCardVisual: React.FC<BankCardVisualProps> = ({
     </div>
   );
 };
+
+export const BankBrandBadge: React.FC<{ institution: BankInstitution; size?: number }> = ({
+  institution,
+  size = 42,
+}) => {
+  const s = `${size}px`;
+
+  switch (institution) {
+    case 'nubank':
+      return (
+        <div
+          className="rounded-xl flex items-center justify-center shrink-0 shadow-sm"
+          style={{ width: s, height: s, background: 'linear-gradient(135deg, #820AD1 0%, #6107A8 100%)' }}
+          aria-label="Nubank"
+        >
+          <svg width={size * 0.62} height={size * 0.62} viewBox="0 0 40 24" fill="none">
+            <path
+              d="M3 20V9.5C3 5.9 5.6 3.5 9 3.5C12.4 3.5 15 5.9 15 9.5V20M15 20V9.5C15 5.9 17.6 3.5 21 3.5"
+              stroke="#FFFFFF"
+              strokeWidth="3.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+            <path
+              d="M23 4V14.5C23 18.1 25.6 20.5 29 20.5C32.4 20.5 35 18.1 35 14.5V4"
+              stroke="#FFFFFF"
+              strokeWidth="3.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+        </div>
+      );
+
+    case 'itau':
+      return (
+        <div
+          className="rounded-xl flex items-center justify-center shrink-0 shadow-sm"
+          style={{ width: s, height: s, background: 'linear-gradient(135deg, #FF6D00 0%, #EC7000 100%)' }}
+          aria-label="Itaú"
+        >
+          <svg width={size * 0.72} height={size * 0.72} viewBox="0 0 40 40" fill="none">
+            <rect x="3" y="3" width="34" height="34" rx="8" fill="#003399" />
+            <text
+              x="20"
+              y="26"
+              textAnchor="middle"
+              fill="#FFD500"
+              fontFamily="Inter, system-ui, sans-serif"
+              fontWeight="800"
+              fontSize="13.5"
+              letterSpacing="-0.5"
+            >
+              itaú
+            </text>
+          </svg>
+        </div>
+      );
+
+    case 'btg':
+      return (
+        <div
+          className="rounded-xl flex items-center justify-center shrink-0 shadow-sm"
+          style={{ width: s, height: s, background: 'linear-gradient(135deg, #001E62 0%, #0A2E7A 100%)' }}
+          aria-label="BTG Pactual"
+        >
+          <svg width={size * 0.74} height={size * 0.74} viewBox="0 0 40 40" fill="none">
+            <text
+              x="20"
+              y="22"
+              textAnchor="middle"
+              fill="#FFFFFF"
+              fontFamily="Inter, system-ui, sans-serif"
+              fontWeight="800"
+              fontSize="12"
+              letterSpacing="0.4"
+            >
+              btg
+            </text>
+            <rect x="9" y="26" width="22" height="2" rx="1" fill="#60A5FA" />
+          </svg>
+        </div>
+      );
+
+    case 'inter':
+      return (
+        <div
+          className="rounded-xl flex items-center justify-center shrink-0 shadow-sm"
+          style={{ width: s, height: s, background: 'linear-gradient(135deg, #FF7A00 0%, #EA580C 100%)' }}
+          aria-label="Inter"
+        >
+          <span className="font-display font-extrabold text-[11px] tracking-tight text-white">inter</span>
+        </div>
+      );
+
+    case 'santander':
+      return (
+        <div
+          className="rounded-xl flex items-center justify-center shrink-0 shadow-sm"
+          style={{ width: s, height: s, background: 'linear-gradient(135deg, #EC0000 0%, #B91C1C 100%)' }}
+          aria-label="Santander"
+        >
+          <svg width={size * 0.56} height={size * 0.56} viewBox="0 0 24 24" fill="none">
+            <path
+              d="M12 3C12 7 9.5 8.5 9.5 11.5C9.5 13 10.5 14 12 14C13.5 14 14.5 13 14.5 11.5C14.5 8.5 12 7 12 3ZM6 14.5C6 17.8 8.7 20 12 20C15.3 20 18 17.8 18 14.5C18 12.2 16.5 10.5 15.2 9.5C15.8 11.2 15 13.5 12 13.5C9 13.5 8.2 11.2 8.8 9.5C7.5 10.5 6 12.2 6 14.5Z"
+              fill="#FFFFFF"
+            />
+          </svg>
+        </div>
+      );
+
+    case 'bradesco':
+      return (
+        <div
+          className="rounded-xl flex items-center justify-center shrink-0 shadow-sm"
+          style={{ width: s, height: s, background: 'linear-gradient(135deg, #CC092F 0%, #991B1B 100%)' }}
+          aria-label="Bradesco"
+        >
+          <svg width={size * 0.56} height={size * 0.56} viewBox="0 0 24 24" fill="none">
+            <path d="M5 17C5 11.5 8.5 8 12 8C15.5 8 19 11.5 19 17" stroke="#FFFFFF" strokeWidth="2.4" strokeLinecap="round" />
+            <path d="M9 17C9 13.8 10.5 12 12 12C13.5 12 15 13.8 15 17" stroke="#FFFFFF" strokeWidth="2.4" strokeLinecap="round" />
+            <circle cx="12" cy="5.2" r="1.5" fill="#FFFFFF" />
+          </svg>
+        </div>
+      );
+
+    case 'bb':
+      return (
+        <div
+          className="rounded-xl flex items-center justify-center shrink-0 shadow-sm"
+          style={{ width: s, height: s, background: 'linear-gradient(135deg, #FACC15 0%, #EAB308 100%)' }}
+          aria-label="Banco do Brasil"
+        >
+          <span className="font-display font-black text-sm tracking-tight" style={{ color: '#0038A8' }}>
+            BB
+          </span>
+        </div>
+      );
+
+    case 'caixa':
+      return (
+        <div
+          className="rounded-xl flex items-center justify-center shrink-0 shadow-sm"
+          style={{ width: s, height: s, background: 'linear-gradient(135deg, #005CA9 0%, #003F7D 100%)' }}
+          aria-label="Caixa"
+        >
+          <svg width={size * 0.56} height={size * 0.56} viewBox="0 0 24 24" fill="none">
+            <path d="M6 6L18 18" stroke="#F97316" strokeWidth="3.4" strokeLinecap="round" />
+            <path d="M18 6L6 18" stroke="#FFFFFF" strokeWidth="3.4" strokeLinecap="round" />
+          </svg>
+        </div>
+      );
+
+    case 'c6':
+      return (
+        <div
+          className="rounded-xl flex items-center justify-center shrink-0 shadow-sm border border-white/15"
+          style={{ width: s, height: s, background: 'linear-gradient(135deg, #18181B 0%, #27272A 100%)' }}
+          aria-label="C6 Bank"
+        >
+          <span className="font-display font-extrabold text-xs tracking-tight text-white">C6</span>
+        </div>
+      );
+
+    default:
+      return (
+        <div
+          className="rounded-xl flex items-center justify-center shrink-0 shadow-sm"
+          style={{ width: s, height: s, background: 'linear-gradient(135deg, #1D172E 0%, #3B1D7A 100%)' }}
+          aria-label="Viora"
+        >
+          <svg width={size * 0.62} height={size * 0.62} viewBox="0 0 64 64" fill="none">
+            <path
+              d="M14.5 18.5H23.2L31.4 39.2L40.4 20.8L48.6 16.5L35.4 47.6C34.5 49.6 31.6 49.6 30.7 47.6L14.5 18.5Z"
+              fill="#C4B5FD"
+            />
+            <circle cx="48.5" cy="11.5" r="4.2" fill="#E9D5FF" />
+          </svg>
+        </div>
+      );
+  }
+};

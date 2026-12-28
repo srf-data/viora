@@ -1281,13 +1281,39 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
         if (exIdx >= 0) {
           const ex = nextInvestments[exIdx];
+          const cleanTicker = /SOCIEDADE DE CREDITO/i.test(ex.ticker) ? (pInv.code || pInv.name) : ex.ticker;
+          const cleanBroker = !ex.broker || /meupluggy/i.test(ex.broker) ? pInv.broker : ex.broker;
+          const updatedMovs: InvestmentMovement[] = [
+            {
+              id: ex.movements?.[0]?.id || generateId('imov'),
+              type: 'aporte',
+              amount: baseInvested,
+              date: ex.appliedDate || startDate,
+              note: 'Saldo sincronizado via Open Finance',
+            },
+            ...(exactYield > 0.009
+              ? [
+                  {
+                    id: generateId('imov'),
+                    type: 'rendimento' as const,
+                    amount: exactYield,
+                    date: todayISO,
+                    note: 'Rendimento atualizado via Open Finance',
+                  },
+                ]
+              : []),
+          ];
           nextInvestments[exIdx] = {
             ...ex,
+            ticker: cleanTicker,
+            broker: cleanBroker,
             pluggyId: pInv.pluggyId,
+            averagePrice: ex.quantity > 0 ? Math.round((baseInvested / ex.quantity) * 100) / 100 : baseInvested,
             currentPrice: ex.quantity > 0 ? Math.round((pInv.balance / ex.quantity) * 100) / 100 : pInv.balance,
             previousYield: exactYield > 0 ? exactYield : ex.previousYield,
             cdiPercent: pInv.cdiPercent ?? ex.cdiPercent,
             lastYieldCalcDate: todayISO,
+            movements: updatedMovs,
           };
           syncedInvestments += 1;
         } else {

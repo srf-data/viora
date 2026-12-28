@@ -383,13 +383,32 @@ export default async function handler(req: any, res: any) {
               const cdiPercent =
                 rateType === 'CDI' && Number(inv.rate) > 0 ? Number(inv.rate) : undefined;
 
+              const rawInvName = String(inv.name || inv.code || 'Investimento').trim();
+              const cleanBroker =
+                inv.institution?.name && !/meupluggy/i.test(inv.institution.name)
+                  ? inv.institution.name
+                  : bankName !== 'Banco Open Finance'
+                  ? bankName
+                  : /nu\s*financeira|nubank/i.test(rawInvName)
+                  ? 'Nubank'
+                  : /itau/i.test(rawInvName)
+                  ? 'Itaú'
+                  : /btg/i.test(rawInvName)
+                  ? 'BTG Pactual'
+                  : 'Open Finance';
+              const cleanInvName = /cdb.*nu\s*financeira/i.test(rawInvName)
+                ? 'CDB Nubank'
+                : /rdb.*nu\s*financeira/i.test(rawInvName)
+                ? 'RDB Nubank'
+                : rawInvName.replace(/\s*-\s*SOCIEDADE DE CREDITO.*$/i, '').slice(0, 34).trim();
+
               normalizedInvestments.push({
                 pluggyId: String(inv.id),
                 itemId,
-                name: String(inv.name || inv.code || 'Investimento').trim(),
+                name: cleanInvName || rawInvName,
                 code: inv.code ? String(inv.code).trim() : undefined,
                 assetClass,
-                broker: inv.institution?.name || bankName,
+                broker: cleanBroker,
                 sector: inv.subtype || inv.type || 'Open Finance',
                 balance: Math.round(bal * 100) / 100,
                 invested: Math.round(Math.max(0, invested) * 100) / 100,

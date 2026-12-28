@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Building2, CheckCircle2, ChevronDown, ChevronRight, CreditCard, History, Landmark, Plus, Trash2 } from 'lucide-react';
 import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { useFinance } from '../store/financeStore';
-import { BankCardVisual, BANK_THEMES } from '../components/BankCardVisual';
+import { BankBrandBadge, BankCardVisual, BANK_THEMES } from '../components/BankCardVisual';
 import { OpenFinanceModal } from '../components/OpenFinanceModal';
 import { VioraSelect } from '../components/ui/VioraSelect';
 import { BankInstitution, CardBrand } from '../types/finance';
@@ -661,18 +661,21 @@ export const CardsAccountsPage: React.FC = () => {
           {accounts.map((acc) => (
             <div key={acc.id} className="viora-card p-4 flex items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0 flex-1">
-                <div
-                  className="w-10 h-10 rounded-xl flex items-center justify-center font-display font-bold text-xs text-white shrink-0"
-                  style={{ backgroundColor: BANK_THEMES[acc.institution].bgTo }}
-                >
-                  {BANK_THEMES[acc.institution].mark.slice(0, 3).toUpperCase()}
-                </div>
+                <BankBrandBadge institution={acc.institution} size={42} />
                 <div className="min-w-0 flex-1">
                   <div className="text-sm font-semibold truncate" title={acc.name}>
                     {acc.name}
                   </div>
-                  <div className="text-[11px] truncate" style={{ color: 'var(--text-muted)' }}>
-                    {BANK_THEMES[acc.institution].label}
+                  <div className="text-[11px] flex items-center gap-1.5 mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                    <span className="truncate">{BANK_THEMES[acc.institution].label}</span>
+                    {acc.pluggyId && (
+                      <span
+                        className="px-1.5 py-0.5 rounded-full text-[9.5px] font-semibold shrink-0"
+                        style={{ backgroundColor: 'var(--income-soft)', color: 'var(--income)' }}
+                      >
+                        Open Finance
+                      </span>
+                    )}
                   </div>
                 </div>
               </div>
