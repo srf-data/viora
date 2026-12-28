@@ -1267,9 +1267,11 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         addedTransactions += 1;
       }
 
-      // 4. Merge Investments
+      // 4. Merge Investments (skipping any Pluggy investment previously deleted/dismissed by the user)
+      const dismissedInvSet = new Set<string>(prev.pluggyConfig?.dismissedPluggyInvestmentIds ?? []);
       const todayISO = nowIso.slice(0, 10);
       for (const pInv of payload.investments ?? []) {
+        if (dismissedInvSet.has(pInv.pluggyId)) continue;
         const exIdx = nextInvestments.findIndex(
           (inv) =>
             inv.pluggyId === pInv.pluggyId ||
@@ -2072,10 +2074,21 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const deleteInvestment = (id: string) => {
-    setData((prev) => ({
-      ...prev,
-      investments: (prev.investments ?? []).filter((inv) => inv.id !== id),
-    }));
+    setData((prev) => {
+      const target = (prev.investments ?? []).find((inv) => inv.id === id);
+      const nextDismissed = target?.pluggyId
+        ? Array.from(
+            new Set([...(prev.pluggyConfig?.dismissedPluggyInvestmentIds ?? []), target.pluggyId])
+          )
+        : prev.pluggyConfig?.dismissedPluggyInvestmentIds;
+      return {
+        ...prev,
+        investments: (prev.investments ?? []).filter((inv) => inv.id !== id),
+        pluggyConfig: prev.pluggyConfig
+          ? { ...prev.pluggyConfig, dismissedPluggyInvestmentIds: nextDismissed }
+          : undefined,
+      };
+    });
     showToast('Ativo removido da carteira.');
   };
 

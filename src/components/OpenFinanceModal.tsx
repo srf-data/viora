@@ -155,12 +155,12 @@ export const OpenFinanceModal: React.FC<OpenFinanceModalProps> = ({ open, onClos
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[130] flex items-center justify-center p-4 bg-black/65 backdrop-blur-sm animate-fade-in"
+      className="fixed inset-0 z-[130] flex items-center justify-center p-2.5 sm:p-4 bg-black/65 backdrop-blur-sm animate-fade-in"
       onClick={onClose}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="viora-card w-full max-w-xl max-h-[88vh] flex flex-col overflow-hidden shadow-2xl"
+        className="viora-card w-full max-w-xl max-h-[92dvh] flex flex-col overflow-hidden shadow-2xl"
         style={{ backgroundColor: 'var(--bg-card)' }}
       >
         {/* Header */}
@@ -372,7 +372,7 @@ export const OpenFinanceModal: React.FC<OpenFinanceModalProps> = ({ open, onClos
 
             <div className="space-y-2">
               {items.map((it, idx) => (
-                <div key={idx} className="flex items-center gap-2">
+                <div key={idx} className="flex flex-col sm:flex-row sm:items-center gap-2">
                   <input
                     type="text"
                     value={it.label}
@@ -382,30 +382,32 @@ export const OpenFinanceModal: React.FC<OpenFinanceModalProps> = ({ open, onClos
                       )
                     }
                     placeholder="Apelido (ex: Itaú)"
-                    className="viora-input w-32 px-2.5 py-2 text-xs"
+                    className="viora-input w-full sm:w-32 px-2.5 py-2 text-xs"
                   />
-                  <input
-                    type="text"
-                    required
-                    value={it.id}
-                    onChange={(e) =>
-                      setItems((prev) =>
-                        prev.map((row, i) => (i === idx ? { ...row, id: e.target.value } : row))
-                      )
-                    }
-                    placeholder="Cole o Item ID do Meu Pluggy"
-                    className="viora-input flex-1 px-3 py-2 text-xs font-mono"
-                  />
-                  {items.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() => setItems((prev) => prev.filter((_, i) => i !== idx))}
-                      className="p-2 rounded-lg hover:bg-[var(--bg-muted)] cursor-pointer"
-                      style={{ color: 'var(--text-muted)' }}
-                    >
-                      <Trash2 size={13} />
-                    </button>
-                  )}
+                  <div className="flex items-center gap-1.5 flex-1">
+                    <input
+                      type="text"
+                      required
+                      value={it.id}
+                      onChange={(e) =>
+                        setItems((prev) =>
+                          prev.map((row, i) => (i === idx ? { ...row, id: e.target.value } : row))
+                        )
+                      }
+                      placeholder="Cole o Item ID do Meu Pluggy"
+                      className="viora-input flex-1 min-w-0 px-3 py-2 text-xs font-mono"
+                    />
+                    {items.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => setItems((prev) => prev.filter((_, i) => i !== idx))}
+                        className="p-2 rounded-lg hover:bg-[var(--bg-muted)] cursor-pointer shrink-0"
+                        style={{ color: 'var(--text-muted)' }}
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>

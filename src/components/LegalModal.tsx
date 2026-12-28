@@ -28,12 +28,12 @@ export const LegalModal: React.FC<LegalModalProps> = ({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[130] flex items-center justify-center p-4 bg-black/65 backdrop-blur-sm animate-fade-in"
+      className="fixed inset-0 z-[130] flex items-center justify-center p-2.5 sm:p-4 bg-black/65 backdrop-blur-sm animate-fade-in"
       onClick={onClose}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="viora-card w-full max-w-2xl max-h-[85vh] flex flex-col overflow-hidden shadow-2xl"
+        className="viora-card w-full max-w-2xl max-h-[90dvh] flex flex-col overflow-hidden shadow-2xl"
         style={{ backgroundColor: 'var(--bg-card)' }}
       >
         {/* Header */}

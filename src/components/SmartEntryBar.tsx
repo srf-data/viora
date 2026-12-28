@@ -1321,7 +1321,7 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
               {mError}
             </div>
           )}
-          <div className="grid grid-cols-4 gap-1.5 p-1 rounded-xl" style={{ backgroundColor: 'var(--bg-muted)' }}>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 rounded-xl" style={{ backgroundColor: 'var(--bg-muted)' }}>
             {[
               { id: 'expense', label: 'Despesa' },
               { id: 'income', label: 'Receita' },
@@ -1585,7 +1585,7 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
                     <label className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
                       Movimentação no ativo
                     </label>
-                    <div className="grid grid-cols-3 gap-1 p-1 rounded-xl" style={{ backgroundColor: 'var(--bg-card)' }}>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-1 p-1 rounded-xl" style={{ backgroundColor: 'var(--bg-card)' }}>
                       {[
                         { id: 'resgate', label: 'Saída / Resgate' },
                         { id: 'aporte', label: 'Entrada / Aporte' },
@@ -1794,7 +1794,7 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
               <div className="space-y-2">
                 {mSplits.map((sp, idx) => (
                   <div key={sp.id} className="grid grid-cols-12 gap-2 items-center">
-                    <div className="col-span-5 sm:col-span-4">
+                    <div className="col-span-6 sm:col-span-4">
                       <VioraSelect
                         compact
                         value={sp.method}
@@ -1816,7 +1816,7 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
                       />
                     </div>
 
-                    <div className="col-span-4 sm:col-span-4">
+                    <div className="col-span-6 sm:col-span-4">
                       {(sp.method === 'credit' || sp.method === 'debit') && cards.length > 0 ? (
                         <VioraSelect
                           compact
@@ -1842,7 +1842,7 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
                       )}
                     </div>
 
-                    <div className="col-span-3 sm:col-span-3">
+                    <div className={mSplits.length > 2 ? 'col-span-10 sm:col-span-3' : 'col-span-12 sm:col-span-3'}>
                       <input
                         type="text"
                         value={sp.amount}
@@ -1858,7 +1858,7 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
                       />
                     </div>
 
-                    <div className="col-span-12 sm:col-span-1 flex justify-end">
+                    <div className="col-span-2 sm:col-span-1 flex justify-end">
                       {mSplits.length > 2 && (
                         <button
                           type="button"
@@ -2173,11 +2173,11 @@ export const QuickEntryModal: React.FC<{
   if (!open) return null;
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-black/60 backdrop-blur-xs"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-2xl viora-card p-6 animate-fade-up max-h-[90vh] overflow-y-auto"
+        className="w-full max-w-2xl viora-card p-4 sm:p-6 animate-fade-up max-h-[92dvh] overflow-y-auto"
         style={{ boxShadow: 'var(--shadow-modal)' }}
         onClick={(e) => e.stopPropagation()}
       >

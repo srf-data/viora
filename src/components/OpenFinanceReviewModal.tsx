@@ -67,12 +67,12 @@ export const OpenFinanceReviewModal: React.FC = () => {
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[140] flex items-center justify-center p-4 bg-black/65 backdrop-blur-sm animate-fade-in"
+      className="fixed inset-0 z-[140] flex items-center justify-center p-2.5 sm:p-4 bg-black/65 backdrop-blur-sm animate-fade-in"
       onClick={clearPluggyReview}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="viora-card w-full max-w-3xl max-h-[86vh] flex flex-col overflow-hidden shadow-2xl"
+        className="viora-card w-full max-w-3xl max-h-[92dvh] flex flex-col overflow-hidden shadow-2xl"
         style={{ backgroundColor: 'var(--bg-card)' }}
       >
         {/* Header */}
@@ -189,8 +189,8 @@ export const OpenFinanceReviewModal: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between sm:justify-end gap-2.5 shrink-0 pl-6 sm:pl-0">
-                  <div className="w-40">
+                <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0 pl-6 sm:pl-0">
+                  <div className="flex-1 sm:flex-none sm:w-40 min-w-0">
                     <VioraSelect
                       compact
                       value={row.categoryId}
@@ -199,7 +199,7 @@ export const OpenFinanceReviewModal: React.FC = () => {
                     />
                   </div>
                   <div
-                    className="text-xs font-bold tabular-nums min-w-[82px] text-right"
+                    className="text-xs font-bold tabular-nums shrink-0 text-right"
                     style={{ color: row.type === 'income' ? 'var(--income)' : 'var(--text-primary)' }}
                   >
                     {row.type === 'income' ? '+' : '−'} {formatBRL(row.amount, privacyMode)}

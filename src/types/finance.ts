@@ -246,6 +246,7 @@ export interface PluggyConfig {
   itemIds: Array<{ id: string; label?: string }>;
   lastSyncedAt?: string;
   dismissedPluggyIds?: string[];
+  dismissedPluggyInvestmentIds?: string[];
 }
 
 export interface PendingOpenFinanceTx {

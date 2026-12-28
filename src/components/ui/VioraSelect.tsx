@@ -47,9 +47,11 @@ export const VioraSelect: React.FC<VioraSelectProps> = ({
     const menuMaxH = 240;
     const spaceBelow = window.innerHeight - rect.bottom;
     const openUp = spaceBelow < menuMaxH && rect.top > spaceBelow;
-    const minWidth = Math.max(rect.width, 150);
+    const maxMenuW = Math.min(260, window.innerWidth - 24);
+    const minWidth = Math.min(Math.max(rect.width, 150), maxMenuW);
+    const effectiveW = Math.max(minWidth, Math.min(220, maxMenuW));
     let left = align === 'right' ? rect.right - minWidth : rect.left;
-    left = Math.max(12, Math.min(left, window.innerWidth - minWidth - 12));
+    left = Math.max(12, Math.min(left, window.innerWidth - effectiveW - 12));
     const top = openUp ? rect.top - 6 : rect.bottom + 6;
     setPos({ top, left, minWidth, openUp });
   };

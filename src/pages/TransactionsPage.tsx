@@ -216,7 +216,7 @@ export const TransactionsPage: React.FC<TransactionsPageProps> = ({ onOpenQuickE
 
             {exportOpen && (
               <div
-                className="absolute right-0 mt-2 w-64 rounded-2xl border p-1.5 shadow-2xl z-50 space-y-0.5 animate-fade-up"
+                className="absolute left-0 sm:left-auto sm:right-0 mt-2 w-[min(260px,calc(100vw-2rem))] rounded-2xl border p-1.5 shadow-2xl z-50 space-y-0.5 animate-fade-up"
                 style={{
                   backgroundColor: 'var(--bg-card)',
                   borderColor: 'var(--border-strong)',
@@ -714,12 +714,12 @@ export const TransactionsPage: React.FC<TransactionsPageProps> = ({ onOpenQuickE
       {editingTx &&
         createPortal(
           <div
-            className="fixed inset-0 z-[9000] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
+            className="fixed inset-0 z-[9000] flex items-center justify-center p-2.5 sm:p-4 bg-black/60 backdrop-blur-xs"
             onClick={() => setEditingTx(null)}
           >
           <form
             onSubmit={handleSaveEdit}
-            className="w-full max-w-lg max-h-[90vh] overflow-y-auto viora-card p-5 sm:p-6 space-y-4 animate-fade-up"
+            className="w-full max-w-lg max-h-[92dvh] overflow-y-auto viora-card p-4 sm:p-6 space-y-4 animate-fade-up"
             style={{ boxShadow: 'var(--shadow-modal)' }}
             onClick={(e) => e.stopPropagation()}
           >

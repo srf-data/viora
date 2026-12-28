@@ -746,12 +746,12 @@ export const GoalsPage: React.FC = () => {
       {editingGoal &&
         createPortal(
           <div
-            className="fixed inset-0 z-[9000] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
+            className="fixed inset-0 z-[9000] flex items-center justify-center p-2.5 sm:p-4 bg-black/60 backdrop-blur-xs"
             onClick={() => setEditingGoal(null)}
           >
             <form
               onSubmit={handleSaveEditGoal}
-              className="w-full max-w-lg max-h-[90vh] overflow-y-auto viora-card p-5 sm:p-6 space-y-4 animate-fade-up"
+              className="w-full max-w-lg max-h-[92dvh] overflow-y-auto viora-card p-4 sm:p-6 space-y-4 animate-fade-up"
               style={{ boxShadow: 'var(--shadow-modal)' }}
               onClick={(e) => e.stopPropagation()}
             >

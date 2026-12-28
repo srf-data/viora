@@ -569,7 +569,7 @@ export const PlanningPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="flex items-center gap-3 min-w-[220px]">
+        <div className="flex items-center gap-3 w-full md:w-auto md:min-w-[220px]">
           <input
             type="range"
             min={10}
@@ -768,9 +768,9 @@ export const PlanningPage: React.FC = () => {
                       </button>
 
                       {/* 3 clear columns: Previsto (editável) | Realizado (Pago) | Restante */}
-                      <div className="flex flex-wrap items-center gap-3 sm:gap-5 text-xs">
+                      <div className="grid grid-cols-3 sm:flex sm:flex-wrap sm:items-center gap-2 sm:gap-5 w-full md:w-auto text-xs">
                         {/* Previsto */}
-                        <div className="min-w-[130px] text-right">
+                        <div className="sm:min-w-[130px] text-left sm:text-right">
                           <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
                             Previsto
                           </div>
@@ -831,7 +831,7 @@ export const PlanningPage: React.FC = () => {
                         </div>
 
                         {/* Realizado (Pagos) */}
-                        <div className="min-w-[105px] text-right tabular-nums">
+                        <div className="sm:min-w-[105px] text-center sm:text-right tabular-nums">
                           <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
                             Realizado (Pago)
                           </div>
@@ -844,7 +844,7 @@ export const PlanningPage: React.FC = () => {
                         </div>
 
                         {/* Disponível / Excedente */}
-                        <div className="min-w-[92px] text-right tabular-nums">
+                        <div className="sm:min-w-[92px] text-right tabular-nums">
                           <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
                             {diff >= 0 ? 'Disponível' : 'Excedente'}
                           </div>
@@ -1277,13 +1277,13 @@ export const PlanningPage: React.FC = () => {
       {showPlannedModal &&
         createPortal(
           <div
-            className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in"
+            className="fixed inset-0 z-[100] flex items-center justify-center p-2.5 sm:p-4 bg-black/60 backdrop-blur-sm animate-fade-in"
             onClick={() => setShowPlannedModal(false)}
           >
             <form
               onSubmit={handleSaveNewPlanned}
               onClick={(e) => e.stopPropagation()}
-              className="viora-card w-full max-w-md p-5 space-y-4 shadow-2xl"
+              className="viora-card w-full max-w-md p-4 sm:p-5 space-y-4 shadow-2xl max-h-[92dvh] overflow-y-auto"
               style={{ backgroundColor: 'var(--bg-card)' }}
             >
               <div className="flex items-center justify-between">
@@ -1334,7 +1334,7 @@ export const PlanningPage: React.FC = () => {
                   />
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-[11px] font-medium mb-1" style={{ color: 'var(--text-secondary)' }}>
                       Valor previsto (R$)

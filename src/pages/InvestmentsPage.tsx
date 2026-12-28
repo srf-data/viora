@@ -1359,11 +1359,11 @@ export const InvestmentsPage: React.FC = () => {
 
         return createPortal(
           <div
-            className="fixed inset-0 z-[9000] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
+            className="fixed inset-0 z-[9000] flex items-center justify-center p-2.5 sm:p-4 bg-black/60 backdrop-blur-xs"
             onClick={() => setMovAssetId(null)}
           >
             <div
-              className="w-full max-w-lg max-h-[90vh] overflow-y-auto viora-card p-5 sm:p-6 space-y-4 animate-fade-up"
+              className="w-full max-w-lg max-h-[92dvh] overflow-y-auto viora-card p-4 sm:p-6 space-y-4 animate-fade-up"
               style={{ boxShadow: 'var(--shadow-modal)' }}
               onClick={(e) => e.stopPropagation()}
             >
@@ -1435,7 +1435,7 @@ export const InvestmentsPage: React.FC = () => {
                           setMovType(tab.id);
                           setMovSyncAccount(tab.id === 'resgate');
                         }}
-                        className="py-1.5 px-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+                        className="py-1.5 px-1.5 sm:px-2 rounded-lg text-[11px] sm:text-xs font-semibold flex items-center justify-center gap-1 sm:gap-1.5 transition-all cursor-pointer"
                         style={{
                           backgroundColor: active ? 'var(--bg-card)' : 'transparent',
                           color: active ? 'var(--text-primary)' : 'var(--text-muted)',
