@@ -10,6 +10,9 @@ import {
   NavSection,
   OperationalCostState,
   OptionTrade,
+  PluggyConfig,
+  PluggySyncResponse,
+  PluggySyncResult,
   SavedPlace,
   StockTrade,
   ThemeMode,
@@ -57,6 +60,7 @@ interface PersistedUserData {
   optionTrades?: OptionTrade[];
   operationalCosts?: OperationalCostState;
   savedPlaces?: SavedPlace[];
+  pluggyConfig?: PluggyConfig;
 }
 
 const DEFAULT_OPERATIONAL_COSTS: OperationalCostState = {
@@ -185,6 +189,10 @@ interface FinanceContextValue {
   savedPlaces: SavedPlace[];
   addSavedPlace: (name: string, defaultCategoryId?: string) => void;
   deleteSavedPlace: (id: string) => void;
+
+  pluggyConfig?: PluggyConfig;
+  setPluggyConfig: (cfg: PluggyConfig | undefined) => void;
+  applyPluggySync: (payload: PluggySyncResponse) => PluggySyncResult;
 
   cloudLoading: boolean;
   syncStatus: 'local' | 'syncing' | 'synced' | 'error';
@@ -386,6 +394,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
             optionTrades: parsed.optionTrades ?? (user.isDemo ? DEMO_OPTION_TRADES : []),
             operationalCosts: parsed.operationalCosts ?? DEFAULT_OPERATIONAL_COSTS,
             savedPlaces: parsed.savedPlaces ?? [],
+            pluggyConfig: parsed.pluggyConfig,
           });
         } else {
           const initial = user.isDemo ? createDemoUserData() : createEmptyUserData();
@@ -426,6 +435,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
               optionTrades: parsed.optionTrades ?? [],
               operationalCosts: parsed.operationalCosts ?? DEFAULT_OPERATIONAL_COSTS,
               savedPlaces: parsed.savedPlaces ?? [],
+              pluggyConfig: parsed.pluggyConfig,
             });
           }
           setSyncStatus('synced');
@@ -969,6 +979,327 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const savedPlaces = data.savedPlaces ?? [];
+
+  const setPluggyConfig = (cfg: PluggyConfig | undefined) => {
+    setData((prev) => ({ ...prev, pluggyConfig: cfg }));
+  };
+
+  const applyPluggySync = (payload: PluggySyncResponse): PluggySyncResult => {
+    let addedAccounts = 0;
+    let updatedAccounts = 0;
+    let addedCards = 0;
+    let addedTransactions = 0;
+    let skippedDuplicates = 0;
+    let syncedInvestments = 0;
+
+    const inferPluggyCategory = (
+      type: 'income' | 'expense',
+      description: string,
+      hint?: string
+    ): string => {
+      const text = `${description} ${hint ?? ''}`
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase();
+
+      if (type === 'income') {
+        if (/resgate|rendimento|dividendo|jcp|juros|aluguel/.test(text)) return 'cat_rec_passiva';
+        return 'cat_rec_ativa';
+      }
+      if (/supermercado|mercado|padaria|restaurante|ifood|lanche|cafe|food|grocer|acougue/.test(text)) {
+        return 'cat_alimentacao';
+      }
+      if (/uber|99|taxi|posto|combustivel|gasolina|estacionamento|pedagio|transport/.test(text)) {
+        return 'cat_transporte';
+      }
+      if (/aluguel|condominio|luz|energia|agua|internet|celular|telefone|vivo|claro|tim|housing|utilities/.test(text)) {
+        return 'cat_moradia';
+      }
+      if (/farmacia|drogasil|medico|dentista|clinica|hospital|saude|health/.test(text)) {
+        return 'cat_saude';
+      }
+      if (/curso|faculdade|escola|livro|educacao|education/.test(text)) {
+        return 'cat_educacao';
+      }
+      if (/netflix|spotify|cinema|steam|bar|viagem|hotel|lazer|entertainment|leisure/.test(text)) {
+        return 'cat_lazer';
+      }
+      if (/roupa|renner|zara|riachuelo|shein|shopee|shopping|vestuario|clothing/.test(text)) {
+        return 'cat_vestuario';
+      }
+      if (/pet|racao|veterinario/.test(text)) {
+        return 'cat_pet';
+      }
+      return 'cat_diversos';
+    };
+
+    const VALID_INSTITUTIONS = new Set([
+      'itau',
+      'nubank',
+      'btg',
+      'santander',
+      'bradesco',
+      'bb',
+      'caixa',
+      'inter',
+      'c6',
+      'outro',
+    ]);
+    const INST_COLORS: Record<string, string> = {
+      itau: '#ec7000',
+      nubank: '#820ad1',
+      btg: '#001e62',
+      santander: '#ec0000',
+      bradesco: '#cc092f',
+      bb: '#f7d117',
+      caixa: '#005ca9',
+      inter: '#ff7a00',
+      c6: '#242424',
+      outro: '#8b5cf6',
+    };
+
+    const normText = (s: string) =>
+      s
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]/g, '');
+
+    setData((prev) => {
+      pushUndo(prev.transactions);
+      const nextAccounts = [...prev.accounts];
+      const nextCards = [...prev.cards];
+      const nextInvestments = [...(prev.investments ?? [])];
+      const pluggyAccIdToVioraAccId = new Map<string, string>();
+      const pluggyCardIdToVioraCardId = new Map<string, string>();
+
+      // 1. Merge Bank Accounts
+      for (const pAcc of payload.accounts ?? []) {
+        const inst = (VALID_INSTITUTIONS.has(pAcc.institution) ? pAcc.institution : 'outro') as BankAccount['institution'];
+        const existingIdx = nextAccounts.findIndex(
+          (a) =>
+            a.pluggyId === pAcc.pluggyId ||
+            (inst !== 'outro' && a.institution === inst && normText(a.name).includes(inst))
+        );
+        if (existingIdx >= 0) {
+          const ex = nextAccounts[existingIdx];
+          nextAccounts[existingIdx] = { ...ex, pluggyId: pAcc.pluggyId };
+          pluggyAccIdToVioraAccId.set(pAcc.pluggyId, ex.id);
+          updatedAccounts += 1;
+        } else {
+          const newAcc: BankAccount = {
+            id: generateId('acc'),
+            name: pAcc.name,
+            institution: inst,
+            type: pAcc.subtype === 'savings' ? 'savings' : 'checking',
+            initialBalance: Math.round(pAcc.balance * 100) / 100,
+            color: INST_COLORS[inst] || '#8b5cf6',
+            pluggyId: pAcc.pluggyId,
+          };
+          nextAccounts.push(newAcc);
+          pluggyAccIdToVioraAccId.set(pAcc.pluggyId, newAcc.id);
+          addedAccounts += 1;
+        }
+      }
+
+      // 2. Merge Credit Cards
+      for (const pCard of payload.cards ?? []) {
+        const inst = (VALID_INSTITUTIONS.has(pCard.institution) ? pCard.institution : 'outro') as BankCard['institution'];
+        const existingIdx = nextCards.findIndex(
+          (c) =>
+            c.pluggyId === pCard.pluggyId ||
+            (pCard.lastFour && c.lastFour === pCard.lastFour) ||
+            (inst !== 'outro' && c.institution === inst)
+        );
+        if (existingIdx >= 0) {
+          const ex = nextCards[existingIdx];
+          nextCards[existingIdx] = {
+            ...ex,
+            pluggyId: pCard.pluggyId,
+            limit: pCard.limit > 0 ? pCard.limit : ex.limit,
+          };
+          pluggyCardIdToVioraCardId.set(pCard.pluggyId, ex.id);
+        } else {
+          const linkedAcc = nextAccounts.find((a) => a.institution === inst) ?? nextAccounts[0];
+          const newCard: BankCard = {
+            id: generateId('card'),
+            name: pCard.name,
+            institution: inst,
+            kind: 'credit',
+            brand: (['visa', 'mastercard', 'elo', 'amex'].includes(pCard.brand)
+              ? pCard.brand
+              : 'mastercard') as BankCard['brand'],
+            limit: pCard.limit > 0 ? pCard.limit : 5000,
+            closingDay: pCard.closingDay || 25,
+            dueDay: pCard.dueDay || 5,
+            lastFour: pCard.lastFour,
+            linkedAccountId: linkedAcc?.id,
+            pluggyId: pCard.pluggyId,
+          };
+          nextCards.push(newCard);
+          pluggyCardIdToVioraCardId.set(pCard.pluggyId, newCard.id);
+          addedCards += 1;
+        }
+      }
+
+      // 3. Merge Transactions (strict deduplication by pluggy:<id> tag + fingerprint)
+      const existingPluggyTags = new Set<string>();
+      const existingFingerprints = new Set<string>();
+      for (const t of prev.transactions) {
+        for (const tag of t.tags ?? []) {
+          if (tag.startsWith('pluggy:')) existingPluggyTags.add(tag);
+        }
+        const fp = `${t.date}|${t.type}|${Math.round(t.amount * 100)}|${normText(t.description).slice(0, 18)}`;
+        existingFingerprints.add(fp);
+      }
+
+      const newTxs: Transaction[] = [];
+      const nowIso = new Date().toISOString();
+      for (const pTx of payload.transactions ?? []) {
+        const pTag = `pluggy:${pTx.pluggyId}`;
+        const fp = `${pTx.date}|${pTx.type}|${Math.round(pTx.amount * 100)}|${normText(pTx.description).slice(0, 18)}`;
+        if (existingPluggyTags.has(pTag) || existingFingerprints.has(fp)) {
+          skippedDuplicates += 1;
+          continue;
+        }
+        existingPluggyTags.add(pTag);
+        existingFingerprints.add(fp);
+
+        const linkedCardId = pTx.isCreditCard
+          ? pluggyCardIdToVioraCardId.get(pTx.pluggyAccountId)
+          : undefined;
+        const linkedCard = linkedCardId ? nextCards.find((c) => c.id === linkedCardId) : undefined;
+        const linkedAccId = !pTx.isCreditCard
+          ? pluggyAccIdToVioraAccId.get(pTx.pluggyAccountId) ?? nextAccounts[0]?.id
+          : linkedCard?.linkedAccountId ?? nextAccounts[0]?.id;
+
+        const pm = (['credit', 'debit', 'pix', 'cash', 'transfer', 'boleto'].includes(pTx.paymentMethod)
+          ? pTx.paymentMethod
+          : pTx.isCreditCard
+          ? 'credit'
+          : 'debit') as Transaction['paymentMethod'];
+
+        const status =
+          pTx.type === 'expense' && pm === 'credit'
+            ? resolveCreditExpenseStatus(pTx.date, linkedCard)
+            : pTx.status;
+
+        newTxs.push({
+          id: generateId('tx'),
+          description: pTx.description,
+          amount: Math.round(pTx.amount * 100) / 100,
+          type: pTx.type,
+          categoryId: inferPluggyCategory(pTx.type, pTx.description, pTx.categoryHint),
+          date: pTx.date,
+          status,
+          paymentMethod: pm,
+          accountId: linkedAccId,
+          cardId: linkedCardId,
+          merchant: pTx.merchant,
+          tags: ['open_finance', pTag],
+          notes: `Sincronizado via Open Finance (${pTx.bankName})`,
+          installment:
+            pTx.installmentNumber && pTx.totalInstallments && pTx.totalInstallments > 1
+              ? {
+                  current: pTx.installmentNumber,
+                  total: pTx.totalInstallments,
+                  groupId: `pluggy_grp_${pTx.pluggyAccountId}_${normText(pTx.description).slice(0, 12)}`,
+                }
+              : undefined,
+          createdAt: nowIso,
+        });
+        addedTransactions += 1;
+      }
+
+      // 4. Merge Investments
+      const todayISO = nowIso.slice(0, 10);
+      for (const pInv of payload.investments ?? []) {
+        const exIdx = nextInvestments.findIndex(
+          (inv) =>
+            inv.pluggyId === pInv.pluggyId ||
+            normText(inv.ticker) === normText(pInv.name)
+        );
+        const startDate = pInv.appliedDate || todayISO;
+        const baseInvested = Math.max(0, pInv.invested > 0 ? pInv.invested : pInv.balance);
+        const exactYield = Math.max(0, Math.round((pInv.balance - baseInvested) * 100) / 100);
+
+        if (exIdx >= 0) {
+          const ex = nextInvestments[exIdx];
+          nextInvestments[exIdx] = {
+            ...ex,
+            pluggyId: pInv.pluggyId,
+            currentPrice: ex.quantity > 0 ? Math.round((pInv.balance / ex.quantity) * 100) / 100 : pInv.balance,
+            previousYield: exactYield > 0 ? exactYield : ex.previousYield,
+            cdiPercent: pInv.cdiPercent ?? ex.cdiPercent,
+            lastYieldCalcDate: todayISO,
+          };
+          syncedInvestments += 1;
+        } else {
+          const movs: InvestmentMovement[] = [
+            {
+              id: generateId('imov'),
+              type: 'aporte',
+              amount: baseInvested,
+              date: startDate,
+              note: 'Saldo sincronizado via Open Finance',
+            },
+          ];
+          if (exactYield > 0.009) {
+            movs.push({
+              id: generateId('imov'),
+              type: 'rendimento',
+              amount: exactYield,
+              date: todayISO,
+              note: 'Rendimento sincronizado via Open Finance',
+            });
+          }
+          nextInvestments.unshift({
+            id: generateId('inv'),
+            pluggyId: pInv.pluggyId,
+            assetClass: pInv.assetClass,
+            ticker: pInv.code || pInv.name,
+            broker: pInv.broker,
+            sector: pInv.sector,
+            quantity: 1,
+            averagePrice: baseInvested,
+            currentPrice: pInv.balance,
+            previousYield: exactYield,
+            cdiPercent: pInv.cdiPercent,
+            appliedDate: startDate,
+            lastYieldCalcDate: todayISO,
+            movements: movs,
+            notes: 'Sincronizado via Open Finance (Meu Pluggy)',
+          });
+          syncedInvestments += 1;
+        }
+      }
+
+      return {
+        ...prev,
+        accounts: nextAccounts,
+        cards: nextCards,
+        transactions: [...newTxs, ...prev.transactions],
+        investments: nextInvestments,
+        pluggyConfig: prev.pluggyConfig
+          ? { ...prev.pluggyConfig, lastSyncedAt: payload.syncedAt || nowIso }
+          : undefined,
+      };
+    });
+
+    showToast(
+      `Open Finance sincronizado: +${addedTransactions} lançamento(s), ${syncedInvestments} investimento(s).`,
+      addedTransactions > 0
+    );
+
+    return {
+      addedAccounts,
+      updatedAccounts,
+      addedCards,
+      addedTransactions,
+      skippedDuplicates,
+      syncedInvestments,
+    };
+  };
 
   const addSavedPlace = (name: string, defaultCategoryId?: string) => {
     const clean = name.trim();
@@ -1952,6 +2283,9 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         savedPlaces,
         addSavedPlace,
         deleteSavedPlace,
+        pluggyConfig: data.pluggyConfig,
+        setPluggyConfig,
+        applyPluggySync,
         cloudLoading,
         syncStatus,
         totalInvestmentsValue,

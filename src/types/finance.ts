@@ -25,6 +25,7 @@ export interface BankAccount {
   type: 'checking' | 'savings' | 'wallet' | 'investment';
   initialBalance: number;
   color: string;
+  pluggyId?: string;
 }
 
 export interface BankCard {
@@ -39,6 +40,7 @@ export interface BankCard {
   lastFour?: string;
   color?: string;
   linkedAccountId?: string;
+  pluggyId?: string;
 }
 
 export interface Category {
@@ -189,6 +191,7 @@ export interface InvestmentAsset {
   previousYield?: number; // rendimento já recebido / acumulado informado manualmente
   movements?: InvestmentMovement[]; // histórico de entradas, saídas e rendimentos
   notes?: string;
+  pluggyId?: string;
 }
 
 export interface StockTrade {
@@ -235,4 +238,83 @@ export interface OperationalCostState {
     quantity: number;
     price: number;
   }>;
+}
+
+export interface PluggyConfig {
+  clientId: string;
+  clientSecret: string;
+  itemIds: Array<{ id: string; label?: string }>;
+  lastSyncedAt?: string;
+}
+
+export interface PluggySyncResponse {
+  syncedAt: string;
+  items: Array<{
+    itemId: string;
+    bankName: string;
+    institution: string;
+    status: string;
+    lastUpdatedAt?: string;
+  }>;
+  accounts: Array<{
+    pluggyId: string;
+    itemId: string;
+    name: string;
+    institution: string;
+    subtype: string;
+    balance: number;
+  }>;
+  cards: Array<{
+    pluggyId: string;
+    itemId: string;
+    name: string;
+    institution: string;
+    brand: string;
+    limit: number;
+    closingDay: number;
+    dueDay: number;
+    lastFour?: string;
+    balance: number;
+  }>;
+  transactions: Array<{
+    pluggyId: string;
+    pluggyAccountId: string;
+    isCreditCard: boolean;
+    bankName: string;
+    institution: string;
+    description: string;
+    amount: number;
+    type: 'income' | 'expense';
+    date: string;
+    status: 'completed' | 'pending';
+    paymentMethod: string;
+    categoryHint?: string;
+    merchant?: string;
+    installmentNumber?: number;
+    totalInstallments?: number;
+  }>;
+  investments: Array<{
+    pluggyId: string;
+    itemId: string;
+    name: string;
+    code?: string;
+    assetClass: 'renda_fixa' | 'acoes' | 'fiis' | 'cripto' | 'imobilizado';
+    broker: string;
+    sector: string;
+    balance: number;
+    invested: number;
+    profit: number;
+    cdiPercent?: number;
+    appliedDate?: string;
+  }>;
+  errors?: Array<{ itemId: string; message: string }>;
+}
+
+export interface PluggySyncResult {
+  addedAccounts: number;
+  updatedAccounts: number;
+  addedCards: number;
+  addedTransactions: number;
+  skippedDuplicates: number;
+  syncedInvestments: number;
 }

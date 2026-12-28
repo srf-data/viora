@@ -1,8 +1,9 @@
 import React, { useMemo, useState } from 'react';
-import { Building2, CheckCircle2, ChevronDown, ChevronRight, CreditCard, History, Plus, Trash2 } from 'lucide-react';
+import { Building2, CheckCircle2, ChevronDown, ChevronRight, CreditCard, History, Landmark, Plus, Trash2 } from 'lucide-react';
 import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { useFinance } from '../store/financeStore';
 import { BankCardVisual, BANK_THEMES } from '../components/BankCardVisual';
+import { OpenFinanceModal } from '../components/OpenFinanceModal';
 import { VioraSelect } from '../components/ui/VioraSelect';
 import { BankInstitution, CardBrand } from '../types/finance';
 import { computeCardDueDateISO, formatBRL, formatShortDateBR, getActiveInvoiceDueDateISO } from '../utils/formatters';
@@ -34,12 +35,14 @@ export const CardsAccountsPage: React.FC = () => {
     getCardCurrentInvoice,
     getCardNextInvoices,
     payCardInvoice,
+    pluggyConfig,
     selectedCardId,
     setSelectedCardId,
   } = useFinance();
 
   const [showCardForm, setShowCardForm] = useState(false);
   const [showAccForm, setShowAccForm] = useState(false);
+  const [openFinanceOpen, setOpenFinanceOpen] = useState(false);
   const [invoiceView, setInvoiceView] = useState<'upcoming' | 'past'>('upcoming');
   const [expandedPastYM, setExpandedPastYM] = useState<string | null>(null);
 
@@ -192,7 +195,28 @@ export const CardsAccountsPage: React.FC = () => {
           </p>
         </div>
 
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => setOpenFinanceOpen(true)}
+            className="px-3.5 py-2 rounded-xl text-xs font-semibold border flex items-center gap-1.5 cursor-pointer hover:opacity-90 transition-opacity"
+            style={{
+              backgroundColor: 'var(--accent-soft)',
+              borderColor: 'var(--border-strong)',
+              color: 'var(--accent-secondary)',
+            }}
+            title="Conectar e sincronizar bancos gratuitamente via Open Finance (Meu Pluggy)"
+          >
+            <Landmark size={14} />
+            Open Finance
+            {pluggyConfig?.clientId && (
+              <span
+                className="w-2 h-2 rounded-full"
+                style={{ backgroundColor: 'var(--income)' }}
+                title="Conectado via Meu Pluggy"
+              />
+            )}
+          </button>
           <button
             onClick={() => setShowAccForm((v) => !v)}
             className="px-3.5 py-2 rounded-xl text-xs font-medium border flex items-center gap-1.5 cursor-pointer"
@@ -668,6 +692,8 @@ export const CardsAccountsPage: React.FC = () => {
           ))}
         </div>
       </div>
+
+      <OpenFinanceModal open={openFinanceOpen} onClose={() => setOpenFinanceOpen(false)} />
     </div>
   );
 };
