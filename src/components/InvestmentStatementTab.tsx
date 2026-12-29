@@ -43,6 +43,7 @@ export const InvestmentStatementTab: React.FC<InvestmentStatementTabProps> = ({
     updateInvestmentDetails,
     updateInvestmentMovement,
     deleteInvestmentMovement,
+    deleteInvestment,
     applyCdiYieldUntilToday,
     reconcileInvestmentBalance,
   } = useFinance();
@@ -50,6 +51,7 @@ export const InvestmentStatementTab: React.FC<InvestmentStatementTabProps> = ({
   const [recalcId, setRecalcId] = useState<string | null>(null);
   const [syncAssetId, setSyncAssetId] = useState<string | null>(null);
   const [syncBalanceInput, setSyncBalanceInput] = useState('');
+  const [confirmDeleteAssetId, setConfirmDeleteAssetId] = useState<string | null>(null);
 
   // Filters for monthly/detailed statement
   const [filterAssetId, setFilterAssetId] = useState<string>('all');
@@ -609,6 +611,40 @@ export const InvestmentStatementTab: React.FC<InvestmentStatementTabProps> = ({
                           >
                             <Pencil size={11} /> Editar
                           </button>
+                          {confirmDeleteAssetId === asset.id ? (
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  deleteInvestment(asset.id);
+                                  setConfirmDeleteAssetId(null);
+                                }}
+                                className="px-2 py-1 rounded-lg text-[10.5px] font-semibold text-white cursor-pointer"
+                                style={{ backgroundColor: 'var(--expense)' }}
+                              >
+                                Remover
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteAssetId(null)}
+                                className="p-1 rounded-lg hover:bg-[var(--bg-muted)] cursor-pointer"
+                                style={{ color: 'var(--text-muted)' }}
+                                title="Cancelar"
+                              >
+                                <X size={12} />
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteAssetId(asset.id)}
+                              className="p-1.5 rounded-lg hover:bg-rose-500/10 hover:text-rose-400 transition-colors cursor-pointer"
+                              style={{ color: 'var(--text-muted)' }}
+                              title="Remover ativo"
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          )}
                         </div>
                       )}
                     </td>

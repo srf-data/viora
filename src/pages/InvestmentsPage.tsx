@@ -1295,12 +1295,16 @@ export const InvestmentsPage: React.FC = () => {
                               Movimentar
                             </button>
                             <button
-                              onClick={() => deleteInvestment(a.id)}
-                              className="p-1 rounded hover:bg-[var(--bg-muted)] cursor-pointer"
+                              onClick={() => {
+                                if (window.confirm(`Remover "${a.ticker}" da sua carteira de investimentos?`)) {
+                                  deleteInvestment(a.id);
+                                }
+                              }}
+                              className="p-1.5 rounded-lg hover:bg-rose-500/10 hover:text-rose-400 transition-colors cursor-pointer"
                               style={{ color: 'var(--text-muted)' }}
-                              title="Excluir cadastro"
+                              title="Remover ativo"
                             >
-                              <Trash2 size={13} />
+                              <Trash2 size={14} />
                             </button>
                           </div>
                         </td>
