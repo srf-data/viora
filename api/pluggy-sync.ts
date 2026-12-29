@@ -194,6 +194,8 @@ export default async function handler(req: any, res: any) {
       broker: string;
       sector: string;
       balance: number;
+      netBalance?: number;
+      taxes?: number;
       invested: number;
       profit: number;
       cdiPercent?: number;
@@ -378,6 +380,8 @@ export default async function handler(req: any, res: any) {
                 broker: string;
                 sector: string;
                 balance: number;
+                netBalance: number;
+                taxes: number;
                 invested: number;
                 cdiPercent?: number;
                 appliedDate?: string;
@@ -386,8 +390,11 @@ export default async function handler(req: any, res: any) {
             >();
 
             for (const inv of invList) {
-              const bal = Number(inv.balance) || 0;
+              const netBal = Number(inv.balance) || 0;
+              // Use gross balance (inv.amount) when available so total matches the exact figure shown in the bank app (e.g. Nubank)
+              const bal = Number(inv.amount) > 0 ? Number(inv.amount) : netBal;
               if (bal <= 0) continue;
+              const invTaxes = (Number(inv.taxes) || 0) + (Number(inv.taxes2) || 0);
               const rawType = String(inv.type || '').toUpperCase();
               const rawSub = String(inv.subtype || '').toUpperCase();
               let assetClass: 'renda_fixa' | 'acoes' | 'fiis' | 'cripto' | 'imobilizado' = 'renda_fixa';
@@ -395,7 +402,7 @@ export default async function handler(req: any, res: any) {
               else if (rawType === 'EQUITY' || rawType === 'ETF') assetClass = 'acoes';
               else if (rawType === 'CRYPTO' || rawSub.includes('CRYPTO')) assetClass = 'cripto';
 
-              const invested = Number(inv.amountOriginal) || Number(inv.amount) || bal;
+              const invested = Number(inv.amountOriginal) || netBal || bal;
               const rateType = String(inv.rateType || '').toUpperCase();
               const cdiPercent =
                 rateType === 'CDI' && Number(inv.rate) > 0 ? Number(inv.rate) : undefined;
@@ -426,6 +433,8 @@ export default async function handler(req: any, res: any) {
               if (existing) {
                 existing.pluggyIds.push(String(inv.id));
                 existing.balance += bal;
+                existing.netBalance += netBal > 0 ? netBal : bal;
+                existing.taxes += invTaxes;
                 existing.invested += Math.max(0, invested);
                 existing.trancheCount += 1;
                 if (cdiPercent && (!existing.cdiPercent || cdiPercent > existing.cdiPercent)) {
@@ -444,6 +453,8 @@ export default async function handler(req: any, res: any) {
                   broker: cleanBroker,
                   sector: inv.subtype || inv.type || 'Open Finance',
                   balance: bal,
+                  netBalance: netBal > 0 ? netBal : bal,
+                  taxes: invTaxes,
                   invested: Math.max(0, invested),
                   cdiPercent,
                   appliedDate: invDate,
@@ -454,6 +465,8 @@ export default async function handler(req: any, res: any) {
 
             for (const g of groupedMap.values()) {
               const roundedBal = Math.round(g.balance * 100) / 100;
+              const roundedNet = Math.round(g.netBalance * 100) / 100;
+              const roundedTaxes = Math.round(g.taxes * 100) / 100;
               const roundedInv = Math.round(g.invested * 100) / 100;
               const roundedProfit = Math.max(0, Math.round((roundedBal - roundedInv) * 100) / 100);
               const slug = g.name
@@ -471,6 +484,8 @@ export default async function handler(req: any, res: any) {
                 broker: g.broker,
                 sector: g.sector,
                 balance: roundedBal,
+                netBalance: roundedNet,
+                taxes: roundedTaxes,
                 invested: roundedInv,
                 profit: roundedProfit,
                 cdiPercent: g.cdiPercent,

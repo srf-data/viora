@@ -268,6 +268,8 @@ export interface PluggySyncedInvestment {
   broker: string;
   sector: string;
   balance: number;
+  netBalance?: number;
+  taxes?: number;
   invested: number;
   profit: number;
   cdiPercent?: number;
