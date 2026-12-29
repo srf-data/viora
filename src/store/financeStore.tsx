@@ -8,10 +8,13 @@ import {
   InvestmentAsset,
   InvestmentMovement,
   NavSection,
+  OpenFinanceInvestmentMode,
   OperationalCostState,
   OptionTrade,
+  PendingOpenFinanceInvestmentConflict,
   PendingOpenFinanceTx,
   PluggyConfig,
+  PluggySyncedInvestment,
   PluggySyncResponse,
   PluggySyncResult,
   SavedPlace,
@@ -200,6 +203,10 @@ interface FinanceContextValue {
   pendingPluggyReview: PendingOpenFinanceTx[];
   confirmPluggyReview: (selected: PendingOpenFinanceTx[], dismissedPluggyIds: string[]) => void;
   clearPluggyReview: () => void;
+  pendingInvestmentConflicts: PendingOpenFinanceInvestmentConflict[];
+  resolveInvestmentConflict: (brokerKey: string, mode: OpenFinanceInvestmentMode) => void;
+  clearInvestmentConflicts: () => void;
+  setInvestmentSyncMode: (brokerKey: string, mode: OpenFinanceInvestmentMode | undefined) => void;
 
   cloudLoading: boolean;
   syncStatus: 'local' | 'syncing' | 'synced' | 'error';
@@ -309,6 +316,9 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
   >([]);
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const [pendingPluggyReview, setPendingPluggyReview] = useState<PendingOpenFinanceTx[]>([]);
+  const [pendingInvestmentConflicts, setPendingInvestmentConflicts] = useState<
+    PendingOpenFinanceInvestmentConflict[]
+  >([]);
 
   // Sync theme to document root
   useEffect(() => {
@@ -1004,6 +1014,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     let skippedDuplicates = 0;
     let syncedInvestments = 0;
     const queuedForReview: PendingOpenFinanceTx[] = [];
+    const queuedConflicts: PendingOpenFinanceInvestmentConflict[] = [];
 
     const inferPluggyCategory = (
       type: 'income' | 'expense',
@@ -1267,95 +1278,221 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         addedTransactions += 1;
       }
 
-      // 4. Merge Investments (skipping any Pluggy investment previously deleted/dismissed by the user)
+      // 4. Merge Investments with per-bank reconciliation (zero silent double-counting)
       const dismissedInvSet = new Set<string>(prev.pluggyConfig?.dismissedPluggyInvestmentIds ?? []);
       const todayISO = nowIso.slice(0, 10);
+      const nextLastProfit: Record<string, number> = {
+        ...(prev.pluggyConfig?.lastSyncedOpenFinanceProfit ?? {}),
+      };
+      const modes = prev.pluggyConfig?.investmentSyncModes ?? {};
+
+      const upsertPluggyGroup = (pInvs: PluggySyncedInvestment[]) => {
+        for (const pInv of pInvs) {
+          const exIdx = nextInvestments.findIndex(
+            (inv) =>
+              inv.pluggyId === pInv.pluggyId ||
+              (inv.pluggyId &&
+                normText(inv.ticker) === normText(pInv.name) &&
+                normText(inv.broker ?? '') === normText(pInv.broker))
+          );
+          const startDate = pInv.appliedDate || todayISO;
+          const baseInvested = Math.max(0, pInv.invested > 0 ? pInv.invested : pInv.balance);
+          const exactYield = Math.max(0, Math.round((pInv.balance - baseInvested) * 100) / 100);
+          const noteSuffix =
+            pInv.trancheCount && pInv.trancheCount > 1
+              ? ` (${pInv.trancheCount} aplicações consolidadas)`
+              : '';
+
+          if (exIdx >= 0) {
+            const ex = nextInvestments[exIdx];
+            const cleanTicker = /SOCIEDADE DE CREDITO/i.test(ex.ticker) ? (pInv.code || pInv.name) : ex.ticker;
+            const cleanBroker = !ex.broker || /meupluggy/i.test(ex.broker) ? pInv.broker : ex.broker;
+            const updatedMovs: InvestmentMovement[] = [
+              {
+                id: ex.movements?.[0]?.id || generateId('imov'),
+                type: 'aporte',
+                amount: baseInvested,
+                date: ex.appliedDate || startDate,
+                note: `Saldo sincronizado via Open Finance${noteSuffix}`,
+              },
+              ...(exactYield > 0.009
+                ? [
+                    {
+                      id: generateId('imov'),
+                      type: 'rendimento' as const,
+                      amount: exactYield,
+                      date: todayISO,
+                      note: 'Rendimento atualizado via Open Finance',
+                    },
+                  ]
+                : []),
+            ];
+            nextInvestments[exIdx] = {
+              ...ex,
+              ticker: cleanTicker,
+              broker: cleanBroker,
+              pluggyId: pInv.pluggyId,
+              averagePrice: ex.quantity > 0 ? Math.round((baseInvested / ex.quantity) * 100) / 100 : baseInvested,
+              currentPrice: ex.quantity > 0 ? Math.round((pInv.balance / ex.quantity) * 100) / 100 : pInv.balance,
+              previousYield: exactYield > 0 ? exactYield : ex.previousYield,
+              cdiPercent: pInv.cdiPercent ?? ex.cdiPercent,
+              lastYieldCalcDate: todayISO,
+              movements: updatedMovs,
+            };
+            syncedInvestments += 1;
+          } else {
+            const movs: InvestmentMovement[] = [
+              {
+                id: generateId('imov'),
+                type: 'aporte',
+                amount: baseInvested,
+                date: startDate,
+                note: `Saldo sincronizado via Open Finance${noteSuffix}`,
+              },
+            ];
+            if (exactYield > 0.009) {
+              movs.push({
+                id: generateId('imov'),
+                type: 'rendimento',
+                amount: exactYield,
+                date: todayISO,
+                note: 'Rendimento sincronizado via Open Finance',
+              });
+            }
+            nextInvestments.unshift({
+              id: generateId('inv'),
+              pluggyId: pInv.pluggyId,
+              assetClass: pInv.assetClass,
+              ticker: pInv.code || pInv.name,
+              broker: pInv.broker,
+              sector: pInv.sector,
+              quantity: 1,
+              averagePrice: baseInvested,
+              currentPrice: pInv.balance,
+              previousYield: exactYield,
+              cdiPercent: pInv.cdiPercent,
+              appliedDate: startDate,
+              lastYieldCalcDate: todayISO,
+              movements: movs,
+              notes: `Sincronizado via Open Finance (Meu Pluggy)${noteSuffix}`,
+            });
+            syncedInvestments += 1;
+          }
+        }
+      };
+
+      const byBroker = new Map<string, { label: string; list: PluggySyncedInvestment[] }>();
       for (const pInv of payload.investments ?? []) {
         if (dismissedInvSet.has(pInv.pluggyId)) continue;
-        const exIdx = nextInvestments.findIndex(
-          (inv) =>
-            inv.pluggyId === pInv.pluggyId ||
-            normText(inv.ticker) === normText(pInv.name)
-        );
-        const startDate = pInv.appliedDate || todayISO;
-        const baseInvested = Math.max(0, pInv.invested > 0 ? pInv.invested : pInv.balance);
-        const exactYield = Math.max(0, Math.round((pInv.balance - baseInvested) * 100) / 100);
-
-        if (exIdx >= 0) {
-          const ex = nextInvestments[exIdx];
-          const cleanTicker = /SOCIEDADE DE CREDITO/i.test(ex.ticker) ? (pInv.code || pInv.name) : ex.ticker;
-          const cleanBroker = !ex.broker || /meupluggy/i.test(ex.broker) ? pInv.broker : ex.broker;
-          const updatedMovs: InvestmentMovement[] = [
-            {
-              id: ex.movements?.[0]?.id || generateId('imov'),
-              type: 'aporte',
-              amount: baseInvested,
-              date: ex.appliedDate || startDate,
-              note: 'Saldo sincronizado via Open Finance',
-            },
-            ...(exactYield > 0.009
-              ? [
-                  {
-                    id: generateId('imov'),
-                    type: 'rendimento' as const,
-                    amount: exactYield,
-                    date: todayISO,
-                    note: 'Rendimento atualizado via Open Finance',
-                  },
-                ]
-              : []),
-          ];
-          nextInvestments[exIdx] = {
-            ...ex,
-            ticker: cleanTicker,
-            broker: cleanBroker,
-            pluggyId: pInv.pluggyId,
-            averagePrice: ex.quantity > 0 ? Math.round((baseInvested / ex.quantity) * 100) / 100 : baseInvested,
-            currentPrice: ex.quantity > 0 ? Math.round((pInv.balance / ex.quantity) * 100) / 100 : pInv.balance,
-            previousYield: exactYield > 0 ? exactYield : ex.previousYield,
-            cdiPercent: pInv.cdiPercent ?? ex.cdiPercent,
-            lastYieldCalcDate: todayISO,
-            movements: updatedMovs,
-          };
-          syncedInvestments += 1;
+        const bKey = normText(pInv.broker) || 'open_finance';
+        const cur = byBroker.get(bKey);
+        if (cur) {
+          cur.list.push(pInv);
         } else {
-          const movs: InvestmentMovement[] = [
-            {
-              id: generateId('imov'),
-              type: 'aporte',
-              amount: baseInvested,
-              date: startDate,
-              note: 'Saldo sincronizado via Open Finance',
-            },
-          ];
-          if (exactYield > 0.009) {
-            movs.push({
-              id: generateId('imov'),
-              type: 'rendimento',
-              amount: exactYield,
-              date: todayISO,
-              note: 'Rendimento sincronizado via Open Finance',
+          byBroker.set(bKey, { label: pInv.broker || 'Open Finance', list: [pInv] });
+        }
+      }
+
+      for (const [bKey, group] of byBroker.entries()) {
+        const mode = modes[bKey];
+        const manualInvs = nextInvestments.filter(
+          (inv) => !inv.pluggyId && normText(inv.broker ?? '') === bKey
+        );
+        const ofTotal = Math.round(group.list.reduce((s, x) => s + x.balance, 0) * 100) / 100;
+        const ofProfit = Math.round(group.list.reduce((s, x) => s + Math.max(0, x.profit), 0) * 100) / 100;
+
+        if (!mode && manualInvs.length > 0) {
+          const manualTotal =
+            Math.round(manualInvs.reduce((s, inv) => s + inv.quantity * inv.currentPrice, 0) * 100) / 100;
+          queuedConflicts.push({
+            brokerKey: bKey,
+            brokerLabel: group.label,
+            openFinanceInvestments: group.list,
+            openFinanceTotal: ofTotal,
+            openFinanceProfit: ofProfit,
+            manualInvestments: manualInvs.map((inv) => ({
+              id: inv.id,
+              ticker: inv.ticker,
+              currentValue: Math.round(inv.quantity * inv.currentPrice * 100) / 100,
+            })),
+            manualTotal,
+          });
+          continue;
+        }
+
+        if (mode === 'manual_only') {
+          for (let i = nextInvestments.length - 1; i >= 0; i--) {
+            if (nextInvestments[i].pluggyId && normText(nextInvestments[i].broker ?? '') === bKey) {
+              nextInvestments.splice(i, 1);
+            }
+          }
+          continue;
+        }
+
+        if (mode === 'official') {
+          for (let i = nextInvestments.length - 1; i >= 0; i--) {
+            if (!nextInvestments[i].pluggyId && normText(nextInvestments[i].broker ?? '') === bKey) {
+              nextInvestments.splice(i, 1);
+            }
+          }
+          upsertPluggyGroup(group.list);
+          nextLastProfit[bKey] = ofProfit;
+          continue;
+        }
+
+        if (mode === 'link_caixinhas') {
+          // Remove duplicate Open Finance CDB card(s) for this broker and distribute only positive real yield deltas
+          for (let i = nextInvestments.length - 1; i >= 0; i--) {
+            if (nextInvestments[i].pluggyId && normText(nextInvestments[i].broker ?? '') === bKey) {
+              nextInvestments.splice(i, 1);
+            }
+          }
+          const prevProfit = nextLastProfit[bKey];
+          const manualTotal = manualInvs.reduce((s, inv) => s + Math.max(0, inv.quantity * inv.currentPrice), 0);
+          if (prevProfit !== undefined && ofProfit > prevProfit + 0.009 && manualTotal > 0 && manualInvs.length > 0) {
+            const yieldDelta = Math.round((ofProfit - prevProfit) * 100) / 100;
+            let remaining = yieldDelta;
+            manualInvs.forEach((mInv, idx) => {
+              const weight = Math.max(0, mInv.quantity * mInv.currentPrice) / manualTotal;
+              const share =
+                idx === manualInvs.length - 1
+                  ? Math.round(remaining * 100) / 100
+                  : Math.round(yieldDelta * weight * 100) / 100;
+              remaining = Math.round((remaining - share) * 100) / 100;
+              if (share <= 0) return;
+
+              const targetIdx = nextInvestments.findIndex((x) => x.id === mInv.id);
+              if (targetIdx < 0) return;
+              const target = nextInvestments[targetIdx];
+              const movs: InvestmentMovement[] = [
+                ...(target.movements ?? []),
+                {
+                  id: generateId('imov'),
+                  type: 'rendimento',
+                  amount: share,
+                  date: todayISO,
+                  note: 'Rendimento automático via Open Finance',
+                },
+              ];
+              const curTotal = target.quantity * target.currentPrice + share;
+              nextInvestments[targetIdx] = {
+                ...target,
+                currentPrice:
+                  target.quantity > 0 ? Math.round((curTotal / target.quantity) * 100) / 100 : curTotal,
+                previousYield: Math.round(((target.previousYield ?? 0) + share) * 100) / 100,
+                lastYieldCalcDate: todayISO,
+                movements: movs,
+              };
+              syncedInvestments += 1;
             });
           }
-          nextInvestments.unshift({
-            id: generateId('inv'),
-            pluggyId: pInv.pluggyId,
-            assetClass: pInv.assetClass,
-            ticker: pInv.code || pInv.name,
-            broker: pInv.broker,
-            sector: pInv.sector,
-            quantity: 1,
-            averagePrice: baseInvested,
-            currentPrice: pInv.balance,
-            previousYield: exactYield,
-            cdiPercent: pInv.cdiPercent,
-            appliedDate: startDate,
-            lastYieldCalcDate: todayISO,
-            movements: movs,
-            notes: 'Sincronizado via Open Finance (Meu Pluggy)',
-          });
-          syncedInvestments += 1;
+          nextLastProfit[bKey] = ofProfit;
+          continue;
         }
+
+        // Default: new user (no manual investments at this bank) or 'keep_both'
+        upsertPluggyGroup(group.list);
+        nextLastProfit[bKey] = ofProfit;
       }
 
       return {
@@ -1365,14 +1502,21 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         transactions: [...newTxs, ...prev.transactions],
         investments: nextInvestments,
         pluggyConfig: prev.pluggyConfig
-          ? { ...prev.pluggyConfig, lastSyncedAt: payload.syncedAt || nowIso }
+          ? {
+              ...prev.pluggyConfig,
+              lastSyncedAt: payload.syncedAt || nowIso,
+              lastSyncedOpenFinanceProfit: nextLastProfit,
+            }
           : undefined,
       };
     });
 
+    if (queuedConflicts.length > 0) {
+      setPendingInvestmentConflicts(queuedConflicts);
+    }
     if (queuedForReview.length > 0) {
       setPendingPluggyReview(queuedForReview);
-    } else {
+    } else if (queuedConflicts.length === 0) {
       showToast(
         `Open Finance sincronizado: contas e ${syncedInvestments} investimento(s) atualizados.`,
         false
@@ -1430,6 +1574,190 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const clearPluggyReview = () => setPendingPluggyReview([]);
+
+  const resolveInvestmentConflict = (brokerKey: string, mode: OpenFinanceInvestmentMode) => {
+    const conflict = pendingInvestmentConflicts.find((c) => c.brokerKey === brokerKey);
+    const nowIso = new Date().toISOString();
+    const todayISO = nowIso.slice(0, 10);
+    const normBroker = (s?: string) =>
+      (s ?? '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]/g, '');
+
+    setData((prev) => {
+      const nextInvestments = [...(prev.investments ?? [])];
+      const nextModes: Record<string, OpenFinanceInvestmentMode> = {
+        ...(prev.pluggyConfig?.investmentSyncModes ?? {}),
+        [brokerKey]: mode,
+      };
+      const nextLastProfit: Record<string, number> = {
+        ...(prev.pluggyConfig?.lastSyncedOpenFinanceProfit ?? {}),
+      };
+
+      if (conflict) {
+        if (mode === 'official') {
+          for (let i = nextInvestments.length - 1; i >= 0; i--) {
+            if (!nextInvestments[i].pluggyId && normBroker(nextInvestments[i].broker) === brokerKey) {
+              nextInvestments.splice(i, 1);
+            }
+          }
+          for (const pInv of conflict.openFinanceInvestments) {
+            const baseInvested = Math.max(0, pInv.invested > 0 ? pInv.invested : pInv.balance);
+            const exactYield = Math.max(0, Math.round((pInv.balance - baseInvested) * 100) / 100);
+            const noteSuffix =
+              pInv.trancheCount && pInv.trancheCount > 1
+                ? ` (${pInv.trancheCount} aplicações consolidadas)`
+                : '';
+            const movs: InvestmentMovement[] = [
+              {
+                id: generateId('imov'),
+                type: 'aporte',
+                amount: baseInvested,
+                date: pInv.appliedDate || todayISO,
+                note: `Saldo sincronizado via Open Finance${noteSuffix}`,
+              },
+              ...(exactYield > 0.009
+                ? [
+                    {
+                      id: generateId('imov'),
+                      type: 'rendimento' as const,
+                      amount: exactYield,
+                      date: todayISO,
+                      note: 'Rendimento sincronizado via Open Finance',
+                    },
+                  ]
+                : []),
+            ];
+            nextInvestments.unshift({
+              id: generateId('inv'),
+              pluggyId: pInv.pluggyId,
+              assetClass: pInv.assetClass,
+              ticker: pInv.code || pInv.name,
+              broker: pInv.broker,
+              sector: pInv.sector,
+              quantity: 1,
+              averagePrice: baseInvested,
+              currentPrice: pInv.balance,
+              previousYield: exactYield,
+              cdiPercent: pInv.cdiPercent,
+              appliedDate: pInv.appliedDate || todayISO,
+              lastYieldCalcDate: todayISO,
+              movements: movs,
+              notes: `Sincronizado via Open Finance (Meu Pluggy)${noteSuffix}`,
+            });
+          }
+          nextLastProfit[brokerKey] = conflict.openFinanceProfit;
+        } else if (mode === 'link_caixinhas') {
+          for (let i = nextInvestments.length - 1; i >= 0; i--) {
+            if (nextInvestments[i].pluggyId && normBroker(nextInvestments[i].broker) === brokerKey) {
+              nextInvestments.splice(i, 1);
+            }
+          }
+          nextLastProfit[brokerKey] = conflict.openFinanceProfit;
+        } else if (mode === 'manual_only') {
+          for (let i = nextInvestments.length - 1; i >= 0; i--) {
+            if (nextInvestments[i].pluggyId && normBroker(nextInvestments[i].broker) === brokerKey) {
+              nextInvestments.splice(i, 1);
+            }
+          }
+        } else if (mode === 'keep_both') {
+          for (const pInv of conflict.openFinanceInvestments) {
+            const exists = nextInvestments.some((x) => x.pluggyId === pInv.pluggyId);
+            if (exists) continue;
+            const baseInvested = Math.max(0, pInv.invested > 0 ? pInv.invested : pInv.balance);
+            const exactYield = Math.max(0, Math.round((pInv.balance - baseInvested) * 100) / 100);
+            const movs: InvestmentMovement[] = [
+              {
+                id: generateId('imov'),
+                type: 'aporte',
+                amount: baseInvested,
+                date: pInv.appliedDate || todayISO,
+                note: 'Saldo sincronizado via Open Finance',
+              },
+              ...(exactYield > 0.009
+                ? [
+                    {
+                      id: generateId('imov'),
+                      type: 'rendimento' as const,
+                      amount: exactYield,
+                      date: todayISO,
+                      note: 'Rendimento sincronizado via Open Finance',
+                    },
+                  ]
+                : []),
+            ];
+            nextInvestments.unshift({
+              id: generateId('inv'),
+              pluggyId: pInv.pluggyId,
+              assetClass: pInv.assetClass,
+              ticker: pInv.code || pInv.name,
+              broker: pInv.broker,
+              sector: pInv.sector,
+              quantity: 1,
+              averagePrice: baseInvested,
+              currentPrice: pInv.balance,
+              previousYield: exactYield,
+              cdiPercent: pInv.cdiPercent,
+              appliedDate: pInv.appliedDate || todayISO,
+              lastYieldCalcDate: todayISO,
+              movements: movs,
+              notes: 'Sincronizado via Open Finance (Meu Pluggy)',
+            });
+          }
+          nextLastProfit[brokerKey] = conflict.openFinanceProfit;
+        }
+      }
+
+      return {
+        ...prev,
+        investments: nextInvestments,
+        pluggyConfig: prev.pluggyConfig
+          ? {
+              ...prev.pluggyConfig,
+              investmentSyncModes: nextModes,
+              lastSyncedOpenFinanceProfit: nextLastProfit,
+            }
+          : undefined,
+      };
+    });
+
+    setPendingInvestmentConflicts((prev) => prev.filter((c) => c.brokerKey !== brokerKey));
+
+    const modeLabels: Record<OpenFinanceInvestmentMode, string> = {
+      official: 'Open Finance oficial ativado',
+      link_caixinhas: 'Caixinhas vinculadas ao rendimento automático do Open Finance',
+      manual_only: 'Investimentos deste banco mantidos no modo manual',
+      keep_both: 'Ativos manuais e Open Finance mantidos juntos',
+    };
+    showToast(`${conflict?.brokerLabel || 'Banco'}: ${modeLabels[mode]}.`, false);
+  };
+
+  const clearInvestmentConflicts = () => setPendingInvestmentConflicts([]);
+
+  const setInvestmentSyncMode = (
+    brokerKey: string,
+    mode: OpenFinanceInvestmentMode | undefined
+  ) => {
+    setData((prev) => {
+      if (!prev.pluggyConfig) return prev;
+      const nextModes = { ...(prev.pluggyConfig.investmentSyncModes ?? {}) };
+      if (!mode) {
+        delete nextModes[brokerKey];
+      } else {
+        nextModes[brokerKey] = mode;
+      }
+      return {
+        ...prev,
+        pluggyConfig: {
+          ...prev.pluggyConfig,
+          investmentSyncModes: nextModes,
+        },
+      };
+    });
+    showToast('Preferência de sincronização de investimentos atualizada.', false);
+  };
 
   const addSavedPlace = (name: string, defaultCategoryId?: string) => {
     const clean = name.trim();
@@ -2430,6 +2758,10 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         pendingPluggyReview,
         confirmPluggyReview,
         clearPluggyReview,
+        pendingInvestmentConflicts,
+        resolveInvestmentConflict,
+        clearInvestmentConflicts,
+        setInvestmentSyncMode,
         cloudLoading,
         syncStatus,
         totalInvestmentsValue,

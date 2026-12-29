@@ -198,6 +198,7 @@ export default async function handler(req: any, res: any) {
       profit: number;
       cdiPercent?: number;
       appliedDate?: string;
+      trancheCount?: number;
     }> = [];
 
     const itemErrors: Array<{ itemId: string; message: string }> = [];
@@ -364,6 +365,26 @@ export default async function handler(req: any, res: any) {
               apiKey
             );
             const invList: any[] = Array.isArray(invResp?.results) ? invResp.results : [];
+            // Consolidate multiple tranches of the same product at the same bank
+            // (e.g. Nubank exposes each Caixinha deposit as an individual CDB certificate)
+            const groupedMap = new Map<
+              string,
+              {
+                pluggyIds: string[];
+                itemId: string;
+                name: string;
+                code?: string;
+                assetClass: 'renda_fixa' | 'acoes' | 'fiis' | 'cripto' | 'imobilizado';
+                broker: string;
+                sector: string;
+                balance: number;
+                invested: number;
+                cdiPercent?: number;
+                appliedDate?: string;
+                trancheCount: number;
+              }
+            >();
+
             for (const inv of invList) {
               const bal = Number(inv.balance) || 0;
               if (bal <= 0) continue;
@@ -375,10 +396,6 @@ export default async function handler(req: any, res: any) {
               else if (rawType === 'CRYPTO' || rawSub.includes('CRYPTO')) assetClass = 'cripto';
 
               const invested = Number(inv.amountOriginal) || Number(inv.amount) || bal;
-              const profit =
-                inv.amountProfit !== undefined && inv.amountProfit !== null
-                  ? Number(inv.amountProfit)
-                  : Math.max(0, Math.round((bal - invested) * 100) / 100);
               const rateType = String(inv.rateType || '').toUpperCase();
               const cdiPercent =
                 rateType === 'CDI' && Number(inv.rate) > 0 ? Number(inv.rate) : undefined;
@@ -401,20 +418,64 @@ export default async function handler(req: any, res: any) {
                 : /rdb.*nu\s*financeira/i.test(rawInvName)
                 ? 'RDB Nubank'
                 : rawInvName.replace(/\s*-\s*SOCIEDADE DE CREDITO.*$/i, '').slice(0, 34).trim();
+              const finalName = cleanInvName || rawInvName;
+              const invDate = String(inv.purchaseDate || inv.issueDate || inv.date || '').slice(0, 10) || undefined;
+              const groupKey = `${itemId}::${cleanBroker.toLowerCase()}::${assetClass}::${finalName.toLowerCase()}`;
 
+              const existing = groupedMap.get(groupKey);
+              if (existing) {
+                existing.pluggyIds.push(String(inv.id));
+                existing.balance += bal;
+                existing.invested += Math.max(0, invested);
+                existing.trancheCount += 1;
+                if (cdiPercent && (!existing.cdiPercent || cdiPercent > existing.cdiPercent)) {
+                  existing.cdiPercent = cdiPercent;
+                }
+                if (invDate && (!existing.appliedDate || invDate < existing.appliedDate)) {
+                  existing.appliedDate = invDate;
+                }
+              } else {
+                groupedMap.set(groupKey, {
+                  pluggyIds: [String(inv.id)],
+                  itemId,
+                  name: finalName,
+                  code: inv.code ? String(inv.code).trim() : undefined,
+                  assetClass,
+                  broker: cleanBroker,
+                  sector: inv.subtype || inv.type || 'Open Finance',
+                  balance: bal,
+                  invested: Math.max(0, invested),
+                  cdiPercent,
+                  appliedDate: invDate,
+                  trancheCount: 1,
+                });
+              }
+            }
+
+            for (const g of groupedMap.values()) {
+              const roundedBal = Math.round(g.balance * 100) / 100;
+              const roundedInv = Math.round(g.invested * 100) / 100;
+              const roundedProfit = Math.max(0, Math.round((roundedBal - roundedInv) * 100) / 100);
+              const slug = g.name
+                .normalize('NFD')
+                .replace(/[\u0300-\u036f]/g, '')
+                .toLowerCase()
+                .replace(/[^a-z0-9]+/g, '_')
+                .replace(/^_|_$/g, '');
               normalizedInvestments.push({
-                pluggyId: String(inv.id),
-                itemId,
-                name: cleanInvName || rawInvName,
-                code: inv.code ? String(inv.code).trim() : undefined,
-                assetClass,
-                broker: cleanBroker,
-                sector: inv.subtype || inv.type || 'Open Finance',
-                balance: Math.round(bal * 100) / 100,
-                invested: Math.round(Math.max(0, invested) * 100) / 100,
-                profit: Math.round(profit * 100) / 100,
-                cdiPercent,
-                appliedDate: inv.date ? String(inv.date).slice(0, 10) : undefined,
+                pluggyId: g.trancheCount > 1 ? `grouped_${g.itemId}_${slug}` : g.pluggyIds[0],
+                itemId: g.itemId,
+                name: g.name,
+                code: g.code,
+                assetClass: g.assetClass,
+                broker: g.broker,
+                sector: g.sector,
+                balance: roundedBal,
+                invested: roundedInv,
+                profit: roundedProfit,
+                cdiPercent: g.cdiPercent,
+                appliedDate: g.appliedDate,
+                trancheCount: g.trancheCount,
               });
             }
           } catch {

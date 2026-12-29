@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { useFinance } from '../store/financeStore';
 import { useAuth } from '../store/authStore';
-import { PluggySyncResponse, PluggySyncResult } from '../types/finance';
+import { OpenFinanceInvestmentMode, PluggySyncResponse, PluggySyncResult } from '../types/finance';
 import { VioraSelect } from './ui/VioraSelect';
 
 interface OpenFinanceModalProps {
@@ -26,7 +26,7 @@ interface OpenFinanceModalProps {
 }
 
 export const OpenFinanceModal: React.FC<OpenFinanceModalProps> = ({ open, onClose }) => {
-  const { pluggyConfig, setPluggyConfig, applyPluggySync } = useFinance();
+  const { pluggyConfig, setPluggyConfig, applyPluggySync, setInvestmentSyncMode } = useFinance();
   const { getAccessToken } = useAuth();
 
   const [clientId, setClientId] = useState(pluggyConfig?.clientId ?? '');
@@ -460,6 +460,55 @@ export const OpenFinanceModal: React.FC<OpenFinanceModalProps> = ({ open, onClos
               </label>
             </div>
           </div>
+
+          {/* Saved per-bank investment reconciliation preferences */}
+          {pluggyConfig?.investmentSyncModes &&
+            Object.keys(pluggyConfig.investmentSyncModes).length > 0 && (
+              <div
+                className="rounded-xl p-3 border space-y-2"
+                style={{
+                  backgroundColor: 'var(--bg-elevated)',
+                  borderColor: 'var(--border-subtle)',
+                }}
+              >
+                <div className="text-[11px] font-semibold" style={{ color: 'var(--text-primary)' }}>
+                  Modo de investimentos por banco
+                </div>
+                <div className="space-y-2">
+                  {Object.entries(pluggyConfig.investmentSyncModes).map(([bKey, mode]) => (
+                    <div
+                      key={bKey}
+                      className="flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                    >
+                      <span
+                        className="text-xs font-medium capitalize"
+                        style={{ color: 'var(--text-secondary)' }}
+                      >
+                        {bKey === 'itau' ? 'Itaú' : bKey === 'btgpactual' ? 'BTG Pactual' : bKey}
+                      </span>
+                      <div className="w-full sm:w-64">
+                        <VioraSelect
+                          value={mode}
+                          onChange={(v) =>
+                            setInvestmentSyncMode(
+                              bKey,
+                              v === 'ask' ? undefined : (v as OpenFinanceInvestmentMode)
+                            )
+                          }
+                          options={[
+                            { value: 'link_caixinhas', label: 'Vincular Caixinhas (rend. auto)' },
+                            { value: 'official', label: 'Open Finance oficial (100% auto)' },
+                            { value: 'manual_only', label: 'Manter só manual' },
+                            { value: 'keep_both', label: 'Manter ambos separados' },
+                            { value: 'ask', label: 'Perguntar na próxima sincronização' },
+                          ]}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
           <div
             className="flex items-center gap-1.5 text-[10.5px] pt-1"

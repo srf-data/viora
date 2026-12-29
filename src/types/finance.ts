@@ -240,6 +240,12 @@ export interface OperationalCostState {
   }>;
 }
 
+export type OpenFinanceInvestmentMode =
+  | 'official'
+  | 'link_caixinhas'
+  | 'manual_only'
+  | 'keep_both';
+
 export interface PluggyConfig {
   clientId: string;
   clientSecret: string;
@@ -247,6 +253,36 @@ export interface PluggyConfig {
   lastSyncedAt?: string;
   dismissedPluggyIds?: string[];
   dismissedPluggyInvestmentIds?: string[];
+  /** Per-bank (normalized broker key) reconciliation preference for Open Finance investments */
+  investmentSyncModes?: Record<string, OpenFinanceInvestmentMode>;
+  /** Last synced real profit per broker key, used by 'link_caixinhas' to distribute only positive yield deltas */
+  lastSyncedOpenFinanceProfit?: Record<string, number>;
+}
+
+export interface PluggySyncedInvestment {
+  pluggyId: string;
+  itemId: string;
+  name: string;
+  code?: string;
+  assetClass: 'renda_fixa' | 'acoes' | 'fiis' | 'cripto' | 'imobilizado';
+  broker: string;
+  sector: string;
+  balance: number;
+  invested: number;
+  profit: number;
+  cdiPercent?: number;
+  appliedDate?: string;
+  trancheCount?: number;
+}
+
+export interface PendingOpenFinanceInvestmentConflict {
+  brokerKey: string;
+  brokerLabel: string;
+  openFinanceInvestments: PluggySyncedInvestment[];
+  openFinanceTotal: number;
+  openFinanceProfit: number;
+  manualInvestments: Array<{ id: string; ticker: string; currentValue: number }>;
+  manualTotal: number;
 }
 
 export interface PendingOpenFinanceTx {
@@ -315,20 +351,7 @@ export interface PluggySyncResponse {
     installmentNumber?: number;
     totalInstallments?: number;
   }>;
-  investments: Array<{
-    pluggyId: string;
-    itemId: string;
-    name: string;
-    code?: string;
-    assetClass: 'renda_fixa' | 'acoes' | 'fiis' | 'cripto' | 'imobilizado';
-    broker: string;
-    sector: string;
-    balance: number;
-    invested: number;
-    profit: number;
-    cdiPercent?: number;
-    appliedDate?: string;
-  }>;
+  investments: PluggySyncedInvestment[];
   errors?: Array<{ itemId: string; message: string }>;
 }
 

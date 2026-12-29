@@ -29,6 +29,7 @@ import { QuickEntryModal } from './components/SmartEntryBar';
 import { CommandPalette } from './components/CommandPalette';
 import { LegalModal } from './components/LegalModal';
 import { OpenFinanceReviewModal } from './components/OpenFinanceReviewModal';
+import { OpenFinanceInvestmentConflictModal } from './components/OpenFinanceInvestmentConflictModal';
 import { DashboardPage } from './pages/DashboardPage';
 import { TransactionsPage } from './pages/TransactionsPage';
 import { CardsAccountsPage } from './pages/CardsAccountsPage';
@@ -747,6 +748,7 @@ const VioraShell: React.FC = () => {
       />
 
       <OpenFinanceReviewModal />
+      <OpenFinanceInvestmentConflictModal />
     </div>
   );
 };
