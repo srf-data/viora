@@ -1097,7 +1097,24 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const pluggyAccIdToVioraAccId = new Map<string, string>();
       const pluggyCardIdToVioraCardId = new Map<string, string>();
 
-      // 1. Merge Bank Accounts
+      // Helper: net cashflow of existing completed transactions on a bank account
+      const getCompletedTxNetForAcc = (accountId: string): number => {
+        let net = 0;
+        for (const tx of prev.transactions) {
+          if (tx.status !== 'completed') continue;
+          if (tx.accountId === accountId) {
+            if (tx.type === 'income') net += tx.amount;
+            else if (tx.type === 'expense' && tx.paymentMethod !== 'credit') net -= tx.amount;
+            else if (tx.type === 'transfer' || tx.type === 'invoice_payment') net -= tx.amount;
+          }
+          if (tx.type === 'transfer' && tx.toAccountId === accountId) {
+            net += tx.amount;
+          }
+        }
+        return net;
+      };
+
+      // 1. Merge Bank Accounts (keeping displayed balance synced with Open Finance)
       for (const pAcc of payload.accounts ?? []) {
         const inst = (VALID_INSTITUTIONS.has(pAcc.institution) ? pAcc.institution : 'outro') as BankAccount['institution'];
         const existingIdx = nextAccounts.findIndex(
@@ -1107,10 +1124,12 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         );
         if (existingIdx >= 0) {
           const ex = nextAccounts[existingIdx];
+          const txNet = getCompletedTxNetForAcc(ex.id);
           nextAccounts[existingIdx] = {
             ...ex,
             name: ex.name.length > 26 ? pAcc.name : ex.name,
             pluggyId: pAcc.pluggyId,
+            initialBalance: Math.round((pAcc.balance - txNet) * 100) / 100,
           };
           pluggyAccIdToVioraAccId.set(pAcc.pluggyId, ex.id);
           updatedAccounts += 1;
@@ -1130,9 +1149,15 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         }
       }
 
-      // 2. Merge Credit Cards
+      // 2. Merge Credit Cards & auto-link each card to its same-bank Open Finance account
       for (const pCard of payload.cards ?? []) {
         const inst = (VALID_INSTITUTIONS.has(pCard.institution) ? pCard.institution : 'outro') as BankCard['institution'];
+        const matchingBankAcc =
+          (inst !== 'outro'
+            ? nextAccounts.find((a) => a.pluggyId && a.institution === inst) ??
+              nextAccounts.find((a) => a.institution === inst)
+            : undefined) ?? nextAccounts[0];
+
         const existingIdx = nextCards.findIndex(
           (c) =>
             c.pluggyId === pCard.pluggyId ||
@@ -1141,14 +1166,18 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         );
         if (existingIdx >= 0) {
           const ex = nextCards[existingIdx];
+          const shouldRelink =
+            matchingBankAcc &&
+            (!ex.linkedAccountId || ex.linkedAccountId === 'acc_default') &&
+            matchingBankAcc.id !== 'acc_default';
           nextCards[existingIdx] = {
             ...ex,
             pluggyId: pCard.pluggyId,
             limit: pCard.limit > 0 ? pCard.limit : ex.limit,
+            linkedAccountId: shouldRelink ? matchingBankAcc.id : ex.linkedAccountId ?? matchingBankAcc?.id,
           };
           pluggyCardIdToVioraCardId.set(pCard.pluggyId, ex.id);
         } else {
-          const linkedAcc = nextAccounts.find((a) => a.institution === inst) ?? nextAccounts[0];
           const newCard: BankCard = {
             id: generateId('card'),
             name: pCard.name,
@@ -1161,7 +1190,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
             closingDay: pCard.closingDay || 25,
             dueDay: pCard.dueDay || 5,
             lastFour: pCard.lastFour,
-            linkedAccountId: linkedAcc?.id,
+            linkedAccountId: matchingBankAcc?.id,
             pluggyId: pCard.pluggyId,
           };
           nextCards.push(newCard);
@@ -1194,11 +1223,17 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         const pTag = `pluggy:${pTx.pluggyId}`;
         const pCents = Math.round(pTx.amount * 100);
         const fp = `${pTx.date}|${pTx.type}|${pCents}|${normText(pTx.description).slice(0, 18)}`;
+        const isBankInvoicePaymentDesc =
+          !pTx.isCreditCard &&
+          pTx.type === 'expense' &&
+          /pagamentofatura|pagtofatura|faturacartao|pagamentocartao|pagamentodefat/.test(
+            normText(pTx.description)
+          );
         const matchesManual = prev.transactions.some(
           (t) =>
-            t.type === pTx.type &&
+            (t.type === pTx.type || (isBankInvoicePaymentDesc && t.type === 'invoice_payment')) &&
             Math.round(t.amount * 100) === pCents &&
-            dayDiff(t.date, pTx.date) <= 2
+            dayDiff(t.date, pTx.date) <= (isBankInvoicePaymentDesc ? 5 : 2)
         );
         if (
           existingPluggyTags.has(pTag) ||

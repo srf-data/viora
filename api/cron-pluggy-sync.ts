@@ -97,7 +97,7 @@ export default async function handler(req: any, res: any) {
             if (tx.accountId === accountId) {
               if (tx.type === 'income') net += Number(tx.amount) || 0;
               else if (tx.type === 'expense' && tx.paymentMethod !== 'credit') net -= Number(tx.amount) || 0;
-              else if (tx.type === 'transfer') net -= Number(tx.amount) || 0;
+              else if (tx.type === 'transfer' || tx.type === 'invoice_payment') net -= Number(tx.amount) || 0;
             }
             if (tx.type === 'transfer' && tx.toAccountId === accountId) {
               net += Number(tx.amount) || 0;
