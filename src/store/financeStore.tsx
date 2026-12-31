@@ -201,7 +201,17 @@ interface FinanceContextValue {
     options?: { sendNewTxsToReview?: boolean }
   ) => PluggySyncResult;
   pendingPluggyReview: PendingOpenFinanceTx[];
-  confirmPluggyReview: (selected: PendingOpenFinanceTx[], dismissedPluggyIds: string[]) => void;
+  confirmPluggyReview: (
+    selected: PendingOpenFinanceTx[],
+    dismissedPluggyIds: string[],
+    links?: Array<{
+      pluggyId: string;
+      existingTxId: string;
+      cardId?: string;
+      accountId?: string;
+      paymentMethod?: Transaction['paymentMethod'];
+    }>
+  ) => void;
   clearPluggyReview: () => void;
   pendingInvestmentConflicts: PendingOpenFinanceInvestmentConflict[];
   resolveInvestmentConflict: (brokerKey: string, mode: OpenFinanceInvestmentMode) => void;
@@ -1568,34 +1578,67 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
   };
 
-  const confirmPluggyReview = (selected: PendingOpenFinanceTx[], dismissedPluggyIds: string[]) => {
+  const confirmPluggyReview = (
+    selected: PendingOpenFinanceTx[],
+    dismissedPluggyIds: string[],
+    links: Array<{
+      pluggyId: string;
+      existingTxId: string;
+      cardId?: string;
+      accountId?: string;
+      paymentMethod?: Transaction['paymentMethod'];
+    }> = []
+  ) => {
     const nowIso = new Date().toISOString();
-    const created: Transaction[] = selected.map((item) => ({
-      id: generateId('tx'),
-      description: item.description.trim() || 'Movimentação',
-      amount: item.amount,
-      type: item.type,
-      categoryId: item.categoryId,
-      date: item.date,
-      status: item.status,
-      paymentMethod: item.paymentMethod,
-      accountId: item.accountId,
-      cardId: item.cardId,
-      merchant: item.merchant,
-      tags: ['open_finance', `pluggy:${item.pluggyId}`],
-      notes: `Sincronizado via Open Finance (${item.bankName})`,
-      installment: item.installment,
-      createdAt: nowIso,
-    }));
+    const linkedPluggyIds = new Set(links.map((l) => l.pluggyId));
+    const linkByTxId = new Map(links.map((l) => [l.existingTxId, l]));
+
+    const created: Transaction[] = selected
+      .filter((item) => !linkedPluggyIds.has(item.pluggyId))
+      .map((item) => ({
+        id: generateId('tx'),
+        description: item.description.trim() || 'Movimentação',
+        amount: item.amount,
+        type: item.type,
+        categoryId: item.categoryId,
+        date: item.date,
+        status: item.status,
+        paymentMethod: item.paymentMethod,
+        accountId: item.accountId,
+        cardId: item.cardId,
+        merchant: item.merchant,
+        tags: ['open_finance', `pluggy:${item.pluggyId}`],
+        notes: `Sincronizado via Open Finance (${item.bankName})`,
+        installment: item.installment,
+        createdAt: nowIso,
+      }));
 
     setData((prev) => {
-      if (created.length > 0) pushUndo(prev.transactions);
+      if (created.length > 0 || links.length > 0) pushUndo(prev.transactions);
+      const updatedExisting =
+        links.length > 0
+          ? prev.transactions.map((tx) => {
+              const lk = linkByTxId.get(tx.id);
+              if (!lk) return tx;
+              const nextTags = Array.from(
+                new Set([...(tx.tags ?? []), 'open_finance', `pluggy:${lk.pluggyId}`])
+              );
+              return {
+                ...tx,
+                tags: nextTags,
+                cardId: lk.cardId ?? tx.cardId,
+                accountId: lk.accountId ?? tx.accountId,
+                paymentMethod: lk.cardId && lk.paymentMethod === 'credit' ? 'credit' : tx.paymentMethod,
+              };
+            })
+          : prev.transactions;
+
       const mergedDismissed = Array.from(
         new Set([...(prev.pluggyConfig?.dismissedPluggyIds ?? []), ...dismissedPluggyIds])
       ).slice(-500);
       return {
         ...prev,
-        transactions: [...created, ...prev.transactions],
+        transactions: [...created, ...updatedExisting],
         pluggyConfig: prev.pluggyConfig
           ? { ...prev.pluggyConfig, dismissedPluggyIds: mergedDismissed }
           : undefined,
@@ -1603,7 +1646,17 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     });
 
     setPendingPluggyReview([]);
-    if (created.length > 0) {
+    if (created.length > 0 && links.length > 0) {
+      showToast(
+        `${created.length} lançamento(s) adicionado(s) e ${links.length} vinculado(s) sem duplicar.`,
+        true
+      );
+    } else if (links.length > 0) {
+      showToast(
+        `${links.length} movimentação(ões) vinculada(s) ao Open Finance sem duplicar valores.`,
+        true
+      );
+    } else if (created.length > 0) {
       showToast(`${created.length} lançamento(s) do Open Finance adicionado(s) com sucesso.`, true);
     }
   };
