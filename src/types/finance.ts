@@ -88,6 +88,8 @@ export interface Transaction {
     groupId: string;
   };
   receiptName?: string;
+  source?: 'manual' | 'open_finance' | 'import';
+  needsReview?: boolean;
   createdAt: string;
 }
 

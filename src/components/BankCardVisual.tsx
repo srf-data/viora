@@ -241,15 +241,14 @@ export const BankBrandBadge: React.FC<{ institution: BankInstitution; size?: num
   size = 42,
 }) => {
   const s = `${size}px`;
+  const pad = `${Math.round(size * 0.14)}px`;
+  const baseClass =
+    'rounded-xl flex items-center justify-center shrink-0 shadow-sm bg-white border border-black/5 overflow-hidden';
 
   switch (institution) {
     case 'nubank':
       return (
-        <div
-          className="rounded-xl flex items-center justify-center shrink-0 shadow-sm bg-white border border-black/5 overflow-hidden"
-          style={{ width: s, height: s, padding: `${Math.round(size * 0.14)}px` }}
-          aria-label="Nubank"
-        >
+        <div className={baseClass} style={{ width: s, height: s, padding: pad }} aria-label="Nubank">
           <img
             src="/banks/nubank.png"
             alt="Nubank"
@@ -262,14 +261,14 @@ export const BankBrandBadge: React.FC<{ institution: BankInstitution; size?: num
     case 'itau':
       return (
         <div
-          className="rounded-xl flex items-center justify-center shrink-0 shadow-sm overflow-hidden"
-          style={{ width: s, height: s }}
+          className={baseClass}
+          style={{ width: s, height: s, padding: `${Math.round(size * 0.12)}px` }}
           aria-label="Itaú"
         >
           <img
             src="/banks/itau.png"
             alt="Itaú"
-            className="w-full h-full object-cover select-none"
+            className="w-full h-full object-contain select-none"
             draggable={false}
           />
         </div>
@@ -278,7 +277,7 @@ export const BankBrandBadge: React.FC<{ institution: BankInstitution; size?: num
     case 'btg':
       return (
         <div
-          className="rounded-xl flex items-center justify-center shrink-0 shadow-sm bg-white border border-black/5 overflow-hidden"
+          className={baseClass}
           style={{ width: s, height: s, padding: `${Math.round(size * 0.1)}px` }}
           aria-label="BTG Pactual"
         >
@@ -293,26 +292,20 @@ export const BankBrandBadge: React.FC<{ institution: BankInstitution; size?: num
 
     case 'inter':
       return (
-        <div
-          className="rounded-xl flex items-center justify-center shrink-0 shadow-sm"
-          style={{ width: s, height: s, background: 'linear-gradient(135deg, #FF7A00 0%, #EA580C 100%)' }}
-          aria-label="Inter"
-        >
-          <span className="font-display font-extrabold text-[11px] tracking-tight text-white">inter</span>
+        <div className={baseClass} style={{ width: s, height: s }} aria-label="Inter">
+          <span className="font-display font-extrabold text-[11px] tracking-tight" style={{ color: '#FF7A00' }}>
+            inter
+          </span>
         </div>
       );
 
     case 'santander':
       return (
-        <div
-          className="rounded-xl flex items-center justify-center shrink-0 shadow-sm"
-          style={{ width: s, height: s, background: 'linear-gradient(135deg, #EC0000 0%, #B91C1C 100%)' }}
-          aria-label="Santander"
-        >
+        <div className={baseClass} style={{ width: s, height: s }} aria-label="Santander">
           <svg width={size * 0.56} height={size * 0.56} viewBox="0 0 24 24" fill="none">
             <path
               d="M12 3C12 7 9.5 8.5 9.5 11.5C9.5 13 10.5 14 12 14C13.5 14 14.5 13 14.5 11.5C14.5 8.5 12 7 12 3ZM6 14.5C6 17.8 8.7 20 12 20C15.3 20 18 17.8 18 14.5C18 12.2 16.5 10.5 15.2 9.5C15.8 11.2 15 13.5 12 13.5C9 13.5 8.2 11.2 8.8 9.5C7.5 10.5 6 12.2 6 14.5Z"
-              fill="#FFFFFF"
+              fill="#EC0000"
             />
           </svg>
         </div>
@@ -320,26 +313,18 @@ export const BankBrandBadge: React.FC<{ institution: BankInstitution; size?: num
 
     case 'bradesco':
       return (
-        <div
-          className="rounded-xl flex items-center justify-center shrink-0 shadow-sm"
-          style={{ width: s, height: s, background: 'linear-gradient(135deg, #CC092F 0%, #991B1B 100%)' }}
-          aria-label="Bradesco"
-        >
+        <div className={baseClass} style={{ width: s, height: s }} aria-label="Bradesco">
           <svg width={size * 0.56} height={size * 0.56} viewBox="0 0 24 24" fill="none">
-            <path d="M5 17C5 11.5 8.5 8 12 8C15.5 8 19 11.5 19 17" stroke="#FFFFFF" strokeWidth="2.4" strokeLinecap="round" />
-            <path d="M9 17C9 13.8 10.5 12 12 12C13.5 12 15 13.8 15 17" stroke="#FFFFFF" strokeWidth="2.4" strokeLinecap="round" />
-            <circle cx="12" cy="5.2" r="1.5" fill="#FFFFFF" />
+            <path d="M5 17C5 11.5 8.5 8 12 8C15.5 8 19 11.5 19 17" stroke="#CC092F" strokeWidth="2.4" strokeLinecap="round" />
+            <path d="M9 17C9 13.8 10.5 12 12 12C13.5 12 15 13.8 15 17" stroke="#CC092F" strokeWidth="2.4" strokeLinecap="round" />
+            <circle cx="12" cy="5.2" r="1.5" fill="#CC092F" />
           </svg>
         </div>
       );
 
     case 'bb':
       return (
-        <div
-          className="rounded-xl flex items-center justify-center shrink-0 shadow-sm"
-          style={{ width: s, height: s, background: 'linear-gradient(135deg, #FACC15 0%, #EAB308 100%)' }}
-          aria-label="Banco do Brasil"
-        >
+        <div className={baseClass} style={{ width: s, height: s }} aria-label="Banco do Brasil">
           <span className="font-display font-black text-sm tracking-tight" style={{ color: '#0038A8' }}>
             BB
           </span>
@@ -348,43 +333,32 @@ export const BankBrandBadge: React.FC<{ institution: BankInstitution; size?: num
 
     case 'caixa':
       return (
-        <div
-          className="rounded-xl flex items-center justify-center shrink-0 shadow-sm"
-          style={{ width: s, height: s, background: 'linear-gradient(135deg, #005CA9 0%, #003F7D 100%)' }}
-          aria-label="Caixa"
-        >
-          <svg width={size * 0.56} height={size * 0.56} viewBox="0 0 24 24" fill="none">
+        <div className={baseClass} style={{ width: s, height: s }} aria-label="Caixa">
+          <svg width={size * 0.54} height={size * 0.54} viewBox="0 0 24 24" fill="none">
             <path d="M6 6L18 18" stroke="#F97316" strokeWidth="3.4" strokeLinecap="round" />
-            <path d="M18 6L6 18" stroke="#FFFFFF" strokeWidth="3.4" strokeLinecap="round" />
+            <path d="M18 6L6 18" stroke="#005CA9" strokeWidth="3.4" strokeLinecap="round" />
           </svg>
         </div>
       );
 
     case 'c6':
       return (
-        <div
-          className="rounded-xl flex items-center justify-center shrink-0 shadow-sm border border-white/15"
-          style={{ width: s, height: s, background: 'linear-gradient(135deg, #18181B 0%, #27272A 100%)' }}
-          aria-label="C6 Bank"
-        >
-          <span className="font-display font-extrabold text-xs tracking-tight text-white">C6</span>
+        <div className={baseClass} style={{ width: s, height: s }} aria-label="C6 Bank">
+          <span className="font-display font-extrabold text-xs tracking-tight" style={{ color: '#18181B' }}>
+            C6
+          </span>
         </div>
       );
 
     default:
       return (
-        <div
-          className="rounded-xl flex items-center justify-center shrink-0 shadow-sm"
-          style={{ width: s, height: s, background: 'linear-gradient(135deg, #1D172E 0%, #3B1D7A 100%)' }}
-          aria-label="Viora"
-        >
-          <svg width={size * 0.62} height={size * 0.62} viewBox="0 0 64 64" fill="none">
-            <path
-              d="M14.5 18.5H23.2L31.4 39.2L40.4 20.8L48.6 16.5L35.4 47.6C34.5 49.6 31.6 49.6 30.7 47.6L14.5 18.5Z"
-              fill="#C4B5FD"
-            />
-            <circle cx="48.5" cy="11.5" r="4.2" fill="#E9D5FF" />
-          </svg>
+        <div className={baseClass} style={{ width: s, height: s, padding: pad }} aria-label="Viora">
+          <img
+            src="/viora-icon.svg"
+            alt="Viora"
+            className="w-full h-full object-contain select-none"
+            draggable={false}
+          />
         </div>
       );
   }

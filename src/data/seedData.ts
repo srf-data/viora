@@ -7,7 +7,7 @@ import {
   StockTrade,
   Transaction,
 } from '../types/finance';
-import { toISODate } from '../utils/formatters';
+import { resolveCreditExpenseStatus, toISODate } from '../utils/formatters';
 
 function daysAgo(n: number): string {
   const d = new Date();
@@ -104,7 +104,8 @@ export const DEMO_GOALS: FinancialGoal[] = [
     priority: 'alta',
     monthlyContribution: 1200,
     expectedAnnualReturn: 11.2,
-    linkedInvestment: 'CDB Liquidez Diária BTG',
+    linkedInvestment: 'Caixinha Nubank (RDB 100% CDI) (Nubank)',
+    linkedInvestmentId: 'inv_rf_1',
     color: '#8b5cf6',
     icon: 'Shield',
   },
@@ -305,6 +306,9 @@ export const DEMO_OPTION_TRADES: OptionTrade[] = [
 
 export function buildDemoTransactions(): Transaction[] {
   const now = new Date().toISOString();
+  const cardById = new Map(DEMO_CARDS.map((c) => [c.id, c]));
+  const creditStatus = (dateISO: string, cardId: string) =>
+    resolveCreditExpenseStatus(dateISO, cardById.get(cardId));
   return [
     // Mês atual - Receitas
     {
@@ -363,12 +367,14 @@ export function buildDemoTransactions(): Transaction[] {
       categoryId: 'cat_alimentacao',
       subcategory: 'Supermercado',
       date: daysAgo(2),
-      status: 'completed',
+      status: creditStatus(daysAgo(2), 'card_itau'),
       paymentMethod: 'credit',
       cardId: 'card_itau',
       accountId: 'acc_itau',
       merchant: 'Pão de Açúcar',
-      tags: ['mercado'],
+      tags: ['mercado', 'open_finance'],
+      source: 'open_finance',
+      needsReview: true,
       createdAt: now,
     },
     {
@@ -379,12 +385,14 @@ export function buildDemoTransactions(): Transaction[] {
       categoryId: 'cat_transporte',
       subcategory: 'Táxi / Uber / 99',
       date: daysAgo(1),
-      status: 'completed',
+      status: creditStatus(daysAgo(1), 'card_nubank'),
       paymentMethod: 'credit',
       cardId: 'card_nubank',
       accountId: 'acc_nubank',
       merchant: 'Uber',
-      tags: ['mobilidade'],
+      tags: ['mobilidade', 'open_finance'],
+      source: 'open_finance',
+      needsReview: true,
       createdAt: now,
     },
     {
@@ -412,7 +420,7 @@ export function buildDemoTransactions(): Transaction[] {
       categoryId: 'cat_alimentacao',
       subcategory: 'Restaurante',
       date: daysAgo(3),
-      status: 'completed',
+      status: creditStatus(daysAgo(3), 'card_nubank'),
       paymentMethod: 'credit',
       cardId: 'card_nubank',
       accountId: 'acc_nubank',
@@ -428,7 +436,7 @@ export function buildDemoTransactions(): Transaction[] {
       categoryId: 'cat_saude',
       subcategory: 'Farmácia',
       date: daysAgo(4),
-      status: 'completed',
+      status: creditStatus(daysAgo(4), 'card_itau'),
       paymentMethod: 'credit',
       cardId: 'card_itau',
       accountId: 'acc_itau',
@@ -444,7 +452,7 @@ export function buildDemoTransactions(): Transaction[] {
       categoryId: 'cat_lazer',
       subcategory: 'Streamings',
       date: daysAgo(6),
-      status: 'completed',
+      status: creditStatus(daysAgo(6), 'card_nubank'),
       paymentMethod: 'credit',
       cardId: 'card_nubank',
       accountId: 'acc_nubank',
@@ -461,7 +469,7 @@ export function buildDemoTransactions(): Transaction[] {
       categoryId: 'cat_outros',
       subcategory: 'Eletrônicos',
       date: daysAgo(7),
-      status: 'completed',
+      status: creditStatus(daysAgo(7), 'card_btg'),
       paymentMethod: 'credit',
       cardId: 'card_btg',
       accountId: 'acc_btg',

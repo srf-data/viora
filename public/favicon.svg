@@ -1,14 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
-  <defs>
-    <linearGradient id="favVGrad" x1="10" y1="12" x2="50" y2="54" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#C4B5FD" />
-      <stop offset="55%" stop-color="#9B6DFF" />
-      <stop offset="100%" stop-color="#7C3AED" />
-    </linearGradient>
-  </defs>
-  <path
-    d="M11 16H21.2L31 41.2L41.8 18.8L51.8 13.5L35.8 51.4C34.7 53.8 31.3 53.8 30.2 51.4L11 16Z"
-    fill="url(#favVGrad)"
-  />
-  <circle cx="51.5" cy="9" r="4.8" fill="#C4B5FD" />
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="605 186 344 344" role="img" aria-label="Viora">
+<defs>
+<linearGradient id="back" x1="0" y1="0" x2="0.35" y2="1"><stop stop-color="#8050f5"/><stop offset="1" stop-color="#32157e"/></linearGradient>
+<linearGradient id="front" x1="0.2" y1="0" x2="0.65" y2="1"><stop stop-color="#c6b0fa"/><stop offset="0.5" stop-color="#9164ef"/><stop offset="1" stop-color="#5428c6"/></linearGradient>
+</defs>
+<path fill="url(#back)" d="M 770 383 L 829 278 Q 847 250 878 250 L 929 250 L 832 427 Q 818 451 797 455 L 765 411 Z"/>
+<path fill="url(#front)" d="M 625 275 L 678 275 Q 713 275 731 307 L 798 424 Q 813 449 832 427 Q 812 466 772 466 Q 734 466 712 432 Z"/>
 </svg>

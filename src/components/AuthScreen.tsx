@@ -6,7 +6,7 @@ import { VioraLogo } from './VioraLogo';
 import { LegalModal } from './LegalModal';
 
 export const AuthScreen: React.FC = () => {
-  const { login, register, verifyEmailToken, resendVerificationEmail, isCloudMode } = useAuth();
+  const { login, register, verifyEmailToken, resendVerificationEmail, enterDemo, isCloudMode } = useAuth();
   const { theme, toggleTheme } = useFinance();
 
   const [mode, setMode] = useState<'login' | 'register' | 'verify'>('login');
@@ -221,6 +221,20 @@ export const AuthScreen: React.FC = () => {
                   : 'Comece gratuitamente com sua conta pessoal isolada.'}
               </p>
             </div>
+
+            {!isCloudMode && (
+              <div
+                className="px-3.5 py-2.5 rounded-xl text-[11.5px] leading-snug border"
+                style={{
+                  backgroundColor: 'var(--accent-soft)',
+                  borderColor: 'var(--border-strong)',
+                  color: 'var(--text-secondary)',
+                }}
+              >
+                <strong style={{ color: 'var(--accent-secondary)' }}>Modo local de validação:</strong>{' '}
+                sem Supabase conectado. Entre direto na conta demonstração abaixo ou crie uma conta local sem código por e-mail.
+              </div>
+            )}
 
             {error && (
               <div
@@ -467,6 +481,29 @@ export const AuthScreen: React.FC = () => {
                 </>
               )}
             </form>
+
+            {(import.meta.env.DEV || !isCloudMode) && (
+              <div className="space-y-2.5">
+                <div className="flex items-center gap-3 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                  <div className="h-px flex-1" style={{ backgroundColor: 'var(--border-subtle)' }} />
+                  <span>ou valide agora</span>
+                  <div className="h-px flex-1" style={{ backgroundColor: 'var(--border-subtle)' }} />
+                </div>
+                <button
+                  type="button"
+                  onClick={enterDemo}
+                  className="w-full py-2.5 px-4 rounded-xl text-xs font-semibold border flex items-center justify-center gap-2 transition-colors hover:border-[var(--accent-primary)] cursor-pointer"
+                  style={{
+                    backgroundColor: 'var(--bg-muted)',
+                    borderColor: 'var(--border-strong)',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  <Sparkles size={14} style={{ color: 'var(--accent-secondary)' }} />
+                  Entrar em modo demonstração (acesso imediato)
+                </button>
+              </div>
+            )}
 
             <div className="space-y-2 pt-1">
               {isCloudMode && (

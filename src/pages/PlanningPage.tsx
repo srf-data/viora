@@ -30,7 +30,7 @@ import {
 import { useFinance } from '../store/financeStore';
 import { VioraSelect } from '../components/ui/VioraSelect';
 import { VioraDatePicker } from '../components/ui/VioraDatePicker';
-import { Transaction } from '../types/finance';
+import { PaymentMethod, Transaction } from '../types/finance';
 import {
   formatBRL,
   formatCompactBRL,
@@ -39,6 +39,16 @@ import {
   getMostFrequentCreditCard,
   MONTH_LABELS_PT,
 } from '../utils/formatters';
+
+function isRedemptionTx(tx: Transaction): boolean {
+  if ((tx.tags ?? []).includes('resgate')) return true;
+  if (tx.subcategory === 'Resgate de Investimentos') return true;
+  const norm = tx.description
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+  return /^resgate\b/.test(norm);
+}
 
 function parseBRLInput(raw: string): number {
   const c = raw.replace(/[R$\s]/g, '').trim();
@@ -56,9 +66,12 @@ export const PlanningPage: React.FC = () => {
     accounts,
     cards,
     privacyMode,
+    setActiveNav,
+    setSelectedCardId,
     updateCategoryBudget,
     setMonthCategoryBudgets,
     addTransaction,
+    addTransactionsBatch,
     updateTransaction,
     deleteTransaction,
     toggleTransactionStatus,
@@ -83,9 +96,15 @@ export const PlanningPage: React.FC = () => {
   const [plannedAmountInput, setPlannedAmountInput] = useState('');
   const [plannedCategoryId, setPlannedCategoryId] = useState('');
   const [plannedDate, setPlannedDate] = useState('');
+  const [plannedMethod, setPlannedMethod] = useState<PaymentMethod>('boleto');
+  const [plannedAccountId, setPlannedAccountId] = useState(accounts[0]?.id ?? '');
+  const [plannedCardId, setPlannedCardId] = useState('');
   const [plannedAddToCategoryBudget, setPlannedAddToCategoryBudget] = useState(true);
   const [plannedRecurring, setPlannedRecurring] = useState(false);
   const [plannedRecurMonths, setPlannedRecurMonths] = useState(12);
+
+  // Confirm delete planned item modal
+  const [deletingPlannedTx, setDeletingPlannedTx] = useState<Transaction | null>(null);
 
   // Inline "Realizar / Pagar" confirmation for a pending/planned item (allows same or different realized value)
   const [realizingTxId, setRealizingTxId] = useState<string | null>(null);
@@ -108,15 +127,18 @@ export const PlanningPage: React.FC = () => {
     [transactions, cards]
   );
 
-  // Close modal with ESC
+  // Close modals with ESC
   useEffect(() => {
-    if (!showPlannedModal) return;
+    if (!showPlannedModal && !deletingPlannedTx) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setShowPlannedModal(false);
+      if (e.key === 'Escape') {
+        setShowPlannedModal(false);
+        setDeletingPlannedTx(null);
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [showPlannedModal]);
+  }, [showPlannedModal, deletingPlannedTx]);
 
   const openNewPlannedModal = (presetCategoryId?: string) => {
     const targetCatId = presetCategoryId || expenseCategories[0]?.id || 'cat_moradia';
@@ -126,6 +148,9 @@ export const PlanningPage: React.FC = () => {
     setPlannedDesc('');
     setPlannedAmountInput('');
     setPlannedDate(`${selectedYM}-${defaultDay}`);
+    setPlannedMethod('boleto');
+    setPlannedAccountId(accounts[0]?.id ?? '');
+    setPlannedCardId(preferredCardId ?? cards[0]?.id ?? '');
     setPlannedAddToCategoryBudget(targetCat ? getCategoryBudgetForMonth(targetCat, selectedYM) === 0 : true);
     setPlannedRecurring(false);
     setPlannedRecurMonths(12);
@@ -142,6 +167,14 @@ export const PlanningPage: React.FC = () => {
     const [baseY, baseM, baseD] = baseDate.split('-').map(Number);
     const totalMonths = plannedRecurring ? Math.max(2, Math.min(24, plannedRecurMonths)) : 1;
     const cleanAmt = Math.round(amount * 100) / 100;
+    const isCredit = plannedMethod === 'credit';
+    const resolvedCard = isCredit ? cards.find((c) => c.id === plannedCardId) : undefined;
+    const resolvedAccountId = isCredit
+      ? resolvedCard?.linkedAccountId ?? accounts[0]?.id
+      : plannedAccountId || accounts[0]?.id;
+
+    const batchToCreate: Array<Omit<Transaction, 'id' | 'createdAt'>> = [];
+    const budgetIncrements: Array<{ ym: string; nextVal: number }> = [];
 
     for (let i = 0; i < totalMonths; i++) {
       const targetDateObj = new Date(baseY, baseM - 1 + i, 1);
@@ -152,7 +185,7 @@ export const PlanningPage: React.FC = () => {
       const isoDate = `${ty}-${String(tm).padStart(2, '0')}-${String(safeDay).padStart(2, '0')}`;
       const targetYM = isoDate.slice(0, 7);
 
-      addTransaction({
+      batchToCreate.push({
         description: plannedDesc.trim(),
         amount: cleanAmt,
         plannedAmount: cleanAmt,
@@ -161,9 +194,9 @@ export const PlanningPage: React.FC = () => {
         subcategory: cat?.subcategories[0],
         date: isoDate,
         status: 'pending',
-        paymentMethod: preferredCardId ? 'credit' : 'pix',
-        cardId: preferredCardId,
-        accountId: accounts[0]?.id,
+        paymentMethod: plannedMethod,
+        cardId: isCredit ? resolvedCard?.id : undefined,
+        accountId: resolvedAccountId,
         tags: plannedRecurring ? ['previsto', 'recorrente'] : ['previsto'],
         isRecurring: plannedRecurring,
         recurrenceInterval: plannedRecurring ? 'monthly' : undefined,
@@ -174,7 +207,22 @@ export const PlanningPage: React.FC = () => {
 
       if (plannedAddToCategoryBudget && cat) {
         const currentMonthBudget = getCategoryBudgetForMonth(cat, targetYM);
-        updateCategoryBudget(cat.id, Math.round((currentMonthBudget + cleanAmt) * 100) / 100, targetYM);
+        budgetIncrements.push({
+          ym: targetYM,
+          nextVal: Math.round((currentMonthBudget + cleanAmt) * 100) / 100,
+        });
+      }
+    }
+
+    if (batchToCreate.length === 1) {
+      addTransaction(batchToCreate[0]);
+    } else {
+      addTransactionsBatch(batchToCreate);
+    }
+
+    if (cat) {
+      for (const inc of budgetIncrements) {
+        updateCategoryBudget(cat.id, inc.nextVal, inc.ym);
       }
     }
 
@@ -215,14 +263,13 @@ export const PlanningPage: React.FC = () => {
 
     for (const tx of transactions) {
       if (!tx.date.startsWith(selectedYM)) continue;
-      if (tx.type === 'income') {
+      if (tx.type === 'income' && !isRedemptionTx(tx)) {
         const textNorm = `${tx.description} ${tx.subcategory ?? ''}`
           .toLowerCase()
           .normalize('NFD')
           .replace(/[\u0300-\u036f]/g, '');
         const isPassive =
           tx.categoryId === 'cat_rec_passiva' ||
-          textNorm.includes('resgate') ||
           textNorm.includes('rendimento') ||
           textNorm.includes('dividendo');
 
@@ -242,7 +289,8 @@ export const PlanningPage: React.FC = () => {
 
     const totalExpense = totalPaidExpense + totalPendingExpense;
     const totalIncome = activeIncome + passiveIncome;
-    const saved = totalIncome - totalPaidExpense;
+    // Aligned 100% with Dashboard: includes both paid expenses AND open credit card / pending expenses
+    const saved = totalIncome - totalExpense;
 
     // Renda comprometida considera o Salário do mês (ou orçamento mensal / receita ativa como fallback)
     const committedBase =
@@ -289,9 +337,7 @@ export const PlanningPage: React.FC = () => {
     };
   }, [transactions, selectedYM, savingsTargetPct, monthlyBudgetOverride]);
 
-  // Per-category monthly breakdown:
-  // Realizado = despesas PAGAS (status === 'completed')
-  // Pendente = despesas A PAGAR / PREVISTAS (status === 'pending')
+  // Per-category monthly breakdown (aligned 100% with Dashboard: totalSpent = Pagos + Na fatura/Pendentes)
   const categoryRows = useMemo(() => {
     return expenseCategories.map((cat) => {
       const catTxs = transactions
@@ -303,19 +349,21 @@ export const PlanningPage: React.FC = () => {
 
       const realized = paidTxs.reduce((s, t) => s + t.amount, 0);
       const pendingTotal = pendingTxs.reduce((s, t) => s + t.amount, 0);
+      const totalSpent = Math.round((realized + pendingTotal) * 100) / 100;
       const itemsPlannedSum = catTxs.reduce((s, t) => s + (t.plannedAmount ?? t.amount), 0);
       const budget = getCategoryBudgetForMonth(cat, selectedYM);
 
       const pctPaid = budget > 0 ? (realized / budget) * 100 : realized > 0 ? 100 : 0;
-      const pctPending = budget > 0 ? (pendingTotal / budget) * 100 : 0;
+      const pctPending = budget > 0 ? (pendingTotal / budget) * 100 : pendingTotal > 0 ? 100 : 0;
 
       return {
         category: cat,
         budget,
         realized,
         pendingTotal,
+        totalSpent,
         itemsPlannedSum,
-        diff: budget - realized,
+        diff: Math.round((budget - totalSpent) * 100) / 100,
         pctPaid,
         pctPending,
         paidTxs,
@@ -381,7 +429,7 @@ export const PlanningPage: React.FC = () => {
       let exp = 0;
       for (const tx of transactions) {
         if (!tx.date.startsWith(ym)) continue;
-        if (tx.type === 'income') {
+        if (tx.type === 'income' && !isRedemptionTx(tx)) {
           if (tx.categoryId === 'cat_rec_passiva') passiveInc += tx.amount;
           else activeInc += tx.amount;
         } else if (tx.type === 'expense') {
@@ -522,7 +570,7 @@ export const PlanningPage: React.FC = () => {
 
         <div className="viora-card p-4 space-y-2">
           <div className="flex items-center justify-between text-xs" style={{ color: 'var(--text-muted)' }}>
-            <span>Economizado (Receitas − Pagos)</span>
+            <span>Economia do Mês (Receitas − Gastos)</span>
             <PiggyBank size={15} style={{ color: 'var(--accent-secondary)' }} />
           </div>
           <div
@@ -592,7 +640,7 @@ export const PlanningPage: React.FC = () => {
                 Previsto × Realizado por Categoria — {MONTH_LABELS_PT[selectedMonth]}/{selectedYear}
               </h3>
               <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                Clique no lápis para editar o <strong>Previsto</strong> de cada categoria, ou abra uma categoria para lançar e realizar gastos previstos. Despesas marcadas como <strong>Pago</strong> entram automaticamente em <strong>Realizado</strong>.
+                O total <strong>Previsto</strong> alimenta automaticamente o <strong>Orçamento Mensal</strong> do Dashboard. Gastos <strong>Pagos + Na fatura/Pendentes</strong> consomem o saldo disponível da categoria.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2.5">
@@ -605,22 +653,17 @@ export const PlanningPage: React.FC = () => {
                 </span>
                 <span style={{ color: 'var(--border-strong)' }}>|</span>
                 <span>
-                  Realizado (Pago):{' '}
+                  Gasto total:{' '}
                   <strong style={{ color: 'var(--accent-secondary)' }}>
-                    {formatBRL(monthlySummary.totalPaidExpense, privacyMode)}
+                    {formatBRL(monthlySummary.totalExpense, privacyMode)}
                   </strong>
                 </span>
-                {monthlySummary.totalPendingExpense > 0 && (
-                  <>
-                    <span style={{ color: 'var(--border-strong)' }}>|</span>
-                    <span>
-                      Pendente:{' '}
-                      <strong style={{ color: 'var(--warning)' }}>
-                        {formatBRL(monthlySummary.totalPendingExpense, privacyMode)}
-                      </strong>
-                    </span>
-                  </>
-                )}
+                <span style={{ color: 'var(--border-strong)' }}>|</span>
+                <span style={{ color: 'var(--text-muted)' }}>
+                  Pago {formatCompactBRL(monthlySummary.totalPaidExpense, privacyMode)}
+                  {monthlySummary.totalPendingExpense > 0 &&
+                    ` · Pend. ${formatCompactBRL(monthlySummary.totalPendingExpense, privacyMode)}`}
+                </span>
               </div>
 
               <button
@@ -702,6 +745,7 @@ export const PlanningPage: React.FC = () => {
                 budget,
                 realized,
                 pendingTotal,
+                totalSpent,
                 itemsPlannedSum,
                 diff,
                 pctPaid,
@@ -711,7 +755,7 @@ export const PlanningPage: React.FC = () => {
               }) => {
                 const isExpanded = expandedCatId === category.id;
                 const isEditingBudget = editingBudgetCatId === category.id;
-                const isOver = budget > 0 && realized > budget;
+                const isOver = budget > 0 && totalSpent > budget;
 
                 return (
                   <div
@@ -830,15 +874,16 @@ export const PlanningPage: React.FC = () => {
                           )}
                         </div>
 
-                        {/* Realizado (Pagos) */}
-                        <div className="sm:min-w-[105px] text-center sm:text-right tabular-nums">
+                        {/* Gasto Total (Pagos + Fatura/Pendente) */}
+                        <div className="sm:min-w-[115px] text-center sm:text-right tabular-nums">
                           <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                            Realizado (Pago)
+                            Gasto Total
                           </div>
-                          <div className="font-semibold">{formatBRL(realized, privacyMode)}</div>
+                          <div className="font-semibold">{formatBRL(totalSpent, privacyMode)}</div>
                           {pendingTotal > 0 && (
                             <div className="text-[10px]" style={{ color: 'var(--warning)' }}>
-                              +{formatBRL(pendingTotal, privacyMode)} pendente
+                              {realized > 0 ? `Pago ${formatCompactBRL(realized, privacyMode)} · ` : ''}
+                              Pend. {formatCompactBRL(pendingTotal, privacyMode)}
                             </div>
                           )}
                         </div>
@@ -852,7 +897,7 @@ export const PlanningPage: React.FC = () => {
                             className="font-semibold"
                             style={{
                               color:
-                                budget === 0 && realized === 0
+                                budget === 0 && totalSpent === 0
                                   ? 'var(--text-muted)'
                                   : diff >= 0
                                   ? 'var(--income)'
@@ -952,6 +997,9 @@ export const PlanningPage: React.FC = () => {
                               {pendingTxs.map((tx) => {
                                 const isRealizing = realizingTxId === tx.id;
                                 const isEditing = editingPlannedTxId === tx.id;
+                                const linkedCard = tx.cardId ? cards.find((c) => c.id === tx.cardId) : undefined;
+                                const isCreditPurchase =
+                                  tx.paymentMethod === 'credit' || linkedCard?.kind === 'credit';
                                 return (
                                   <div
                                     key={tx.id}
@@ -999,7 +1047,9 @@ export const PlanningPage: React.FC = () => {
                                         <div className="min-w-0">
                                           <div className="font-medium truncate">{tx.description}</div>
                                           <div className="text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
-                                            Previsto para {formatShortDateBR(tx.date)}
+                                            {isCreditPurchase ? 'Compra em' : 'Previsto para'}{' '}
+                                            {formatShortDateBR(tx.date)}
+                                            {linkedCard ? ` · ${linkedCard.name}` : ''}
                                             {tx.subcategory ? ` · ${tx.subcategory}` : ''}
                                           </div>
                                         </div>
@@ -1009,21 +1059,39 @@ export const PlanningPage: React.FC = () => {
                                             {formatBRL(tx.amount, privacyMode)}
                                           </span>
 
-                                          <button
-                                            type="button"
-                                            onClick={() => {
-                                              setRealizingTxId(isRealizing ? null : tx.id);
-                                              setRealizeAmountInput(tx.amount.toFixed(2).replace('.', ','));
-                                            }}
-                                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer transition-colors"
-                                            style={{
-                                              backgroundColor: 'var(--income-soft)',
-                                              color: 'var(--income)',
-                                            }}
-                                            title="Marcar como Pago (pode manter ou alterar o valor realizado)"
-                                          >
-                                            <CheckCircle2 size={12} /> Realizar
-                                          </button>
+                                          {isCreditPurchase ? (
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                if (linkedCard) setSelectedCardId(linkedCard.id);
+                                                setActiveNav('cards');
+                                              }}
+                                              className="px-2.5 py-1 rounded-lg text-[10.5px] font-semibold cursor-pointer hover:opacity-90"
+                                              style={{
+                                                backgroundColor: 'var(--warning-soft)',
+                                                color: 'var(--warning)',
+                                              }}
+                                              title="Compra no cartão — quitada ao pagar a fatura em Contas & Cartões"
+                                            >
+                                              Na fatura
+                                            </button>
+                                          ) : (
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                setRealizingTxId(isRealizing ? null : tx.id);
+                                                setRealizeAmountInput(tx.amount.toFixed(2).replace('.', ','));
+                                              }}
+                                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer transition-colors"
+                                              style={{
+                                                backgroundColor: 'var(--income-soft)',
+                                                color: 'var(--income)',
+                                              }}
+                                              title="Marcar como Pago (pode manter ou alterar o valor realizado)"
+                                            >
+                                              <CheckCircle2 size={12} /> Realizar
+                                            </button>
+                                          )}
 
                                           <button
                                             type="button"
@@ -1041,7 +1109,7 @@ export const PlanningPage: React.FC = () => {
 
                                           <button
                                             type="button"
-                                            onClick={() => deleteTransaction(tx.id)}
+                                            onClick={() => setDeletingPlannedTx(tx)}
                                             className="p-1.5 rounded-lg hover:bg-[var(--bg-card)] cursor-pointer"
                                             style={{ color: 'var(--text-muted)' }}
                                             title="Excluir previsto"
@@ -1150,15 +1218,20 @@ export const PlanningPage: React.FC = () => {
                                       <span className="font-semibold tabular-nums">
                                         {formatBRL(tx.amount, privacyMode)}
                                       </span>
-                                      <button
-                                        type="button"
-                                        onClick={() => toggleTransactionStatus(tx.id)}
-                                        className="p-1 rounded-lg hover:bg-[var(--bg-card)] cursor-pointer"
-                                        style={{ color: 'var(--text-muted)' }}
-                                        title="Voltar para Pendente"
-                                      >
-                                        <Undo2 size={11} />
-                                      </button>
+                                      {!(
+                                        tx.paymentMethod === 'credit' ||
+                                        (tx.cardId && cards.find((c) => c.id === tx.cardId)?.kind === 'credit')
+                                      ) && (
+                                        <button
+                                          type="button"
+                                          onClick={() => toggleTransactionStatus(tx.id)}
+                                          className="p-1 rounded-lg hover:bg-[var(--bg-card)] cursor-pointer"
+                                          style={{ color: 'var(--text-muted)' }}
+                                          title="Voltar para Pendente"
+                                        >
+                                          <Undo2 size={11} />
+                                        </button>
+                                      )}
                                     </div>
                                   </div>
                                 );
@@ -1231,9 +1304,19 @@ export const PlanningPage: React.FC = () => {
               <thead>
                 <tr className="border-b text-left" style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}>
                   <th className="pb-2.5 pr-3 font-medium">Categoria</th>
-                  {MONTH_LABELS_PT.map((m) => (
+                  {MONTH_LABELS_PT.map((m, idx) => (
                     <th key={m} className="pb-2.5 px-1.5 text-right font-medium">
-                      {m}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedMonth(idx);
+                          setViewMode('monthly');
+                        }}
+                        className="hover:underline cursor-pointer hover:text-[var(--accent-secondary)]"
+                        title={`Abrir planejamento mensal de ${m}/${selectedYear}`}
+                      >
+                        {m}
+                      </button>
                     </th>
                   ))}
                   <th className="pb-2.5 pl-3 text-right font-semibold">Total</th>
@@ -1256,8 +1339,14 @@ export const PlanningPage: React.FC = () => {
                     {months.map((val, idx) => (
                       <td
                         key={idx}
-                        className="py-2.5 px-1.5 text-right tabular-nums"
+                        onClick={() => {
+                          setSelectedMonth(idx);
+                          setExpandedCatId(cat.id);
+                          setViewMode('monthly');
+                        }}
+                        className="py-2.5 px-1.5 text-right tabular-nums cursor-pointer hover:text-[var(--accent-secondary)]"
                         style={{ color: val > 0 ? 'var(--text-primary)' : 'var(--text-muted)' }}
+                        title={`Ver ${cat.name} em ${MONTH_LABELS_PT[idx]}/${selectedYear}`}
                       >
                         {val > 0 ? (privacyMode ? '••' : Math.round(val)) : '—'}
                       </td>
@@ -1314,7 +1403,7 @@ export const PlanningPage: React.FC = () => {
                     options={expenseCategories.map((c) => ({
                       value: c.id,
                       label: c.name,
-                      dotColor: c.color,
+                      colorDot: c.color,
                     }))}
                   />
                 </div>
@@ -1354,6 +1443,54 @@ export const PlanningPage: React.FC = () => {
                       Data prevista
                     </label>
                     <VioraDatePicker value={plannedDate} onChange={setPlannedDate} />
+                  </div>
+                </div>
+
+                {/* Forma de pagamento + Conta ou Cartão explícito */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-medium mb-1" style={{ color: 'var(--text-secondary)' }}>
+                      Forma de pagamento
+                    </label>
+                    <VioraSelect
+                      value={plannedMethod}
+                      onChange={(v) => setPlannedMethod(v as PaymentMethod)}
+                      options={[
+                        { value: 'boleto', label: 'Boleto / Conta fixa' },
+                        { value: 'pix', label: 'Pix' },
+                        { value: 'debit', label: 'Débito em conta' },
+                        ...(cards.length > 0 ? [{ value: 'credit', label: 'Cartão de Crédito' }] : []),
+                        { value: 'transfer', label: 'Transferência' },
+                        { value: 'cash', label: 'Dinheiro' },
+                      ]}
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-medium mb-1" style={{ color: 'var(--text-secondary)' }}>
+                      {plannedMethod === 'credit' ? 'Cartão de Crédito' : 'Conta prevista'}
+                    </label>
+                    {plannedMethod === 'credit' ? (
+                      <VioraSelect
+                        value={plannedCardId || cards[0]?.id || ''}
+                        onChange={setPlannedCardId}
+                        options={cards.map((c) => ({
+                          value: c.id,
+                          label: c.name,
+                          colorDot: '#8b5cf6',
+                        }))}
+                      />
+                    ) : (
+                      <VioraSelect
+                        value={plannedAccountId || accounts[0]?.id || ''}
+                        onChange={setPlannedAccountId}
+                        options={accounts.map((a) => ({
+                          value: a.id,
+                          label: a.name,
+                          colorDot: a.color,
+                        }))}
+                      />
+                    )}
                   </div>
                 </div>
 
@@ -1423,6 +1560,59 @@ export const PlanningPage: React.FC = () => {
                 </button>
               </div>
             </form>
+          </div>,
+          document.body
+        )}
+      {/* Confirm Delete Planned Expense Modal */}
+      {deletingPlannedTx &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[110] flex items-center justify-center p-3 sm:p-4 bg-black/65 backdrop-blur-sm animate-fade-in"
+            onClick={() => setDeletingPlannedTx(null)}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="viora-card w-full max-w-sm p-5 space-y-4 shadow-2xl"
+              style={{ backgroundColor: 'var(--bg-card)' }}
+            >
+              <div className="flex items-start gap-3">
+                <div
+                  className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
+                  style={{ backgroundColor: 'var(--expense-soft)', color: 'var(--expense)' }}
+                >
+                  <Trash2 size={16} />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="font-display text-sm font-bold">Excluir gasto previsto?</h3>
+                  <p className="text-xs mt-1 font-medium truncate">{deletingPlannedTx.description}</p>
+                  <p className="text-[11px] mt-0.5 tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                    {formatShortDateBR(deletingPlannedTx.date)} ·{' '}
+                    {formatBRL(deletingPlannedTx.amount, privacyMode)}
+                  </p>
+                </div>
+              </div>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setDeletingPlannedTx(null)}
+                  className="px-3.5 py-2 rounded-xl text-xs font-medium hover:bg-[var(--bg-muted)] cursor-pointer"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    deleteTransaction(deletingPlannedTx.id);
+                    setDeletingPlannedTx(null);
+                  }}
+                  className="px-4 py-2 rounded-xl text-xs font-semibold text-white cursor-pointer"
+                  style={{ backgroundColor: 'var(--expense)' }}
+                >
+                  Sim, excluir
+                </button>
+              </div>
+            </div>
           </div>,
           document.body
         )}

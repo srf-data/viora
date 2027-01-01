@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Calendar,
+  CheckCircle2,
+  History,
   Link2,
   Pencil,
   Plus,
@@ -15,6 +17,7 @@ import {
   Area,
   AreaChart,
   CartesianGrid,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -25,6 +28,15 @@ import { VioraDatePicker } from '../components/ui/VioraDatePicker';
 import { VioraSelect } from '../components/ui/VioraSelect';
 import { FinancialGoal } from '../types/finance';
 import { formatBRL, formatCompactBRL, formatDateBR, getTodayISO } from '../utils/formatters';
+
+function parseBRLInput(raw: string): number {
+  const c = raw.replace(/[R$\s%]/g, '').trim();
+  if (!c) return 0;
+  if (c.includes(',') && c.includes('.')) {
+    return parseFloat(c.replace(/\./g, '').replace(',', '.')) || 0;
+  }
+  return parseFloat(c.replace(',', '.')) || 0;
+}
 
 function monthsBetween(fromISO: string, toISO: string): number {
   const start = new Date(fromISO);
@@ -53,13 +65,28 @@ function simulateMonthsToTarget(
 const GOAL_COLORS = ['#8b5cf6', '#a78bfa', '#34d399', '#38bdf8', '#f472b6', '#fb923c'];
 
 export const GoalsPage: React.FC = () => {
-  const { goals, investments, addGoal, updateGoal, deleteGoal, addGoalEntry, privacyMode } = useFinance();
+  const {
+    goals,
+    accounts,
+    investments,
+    addGoal,
+    updateGoal,
+    deleteGoal,
+    addGoalEntry,
+    addInvestmentMovement,
+    addTransaction,
+    getAccountBalance,
+    privacyMode,
+  } = useFinance();
 
   const [showNewForm, setShowNewForm] = useState(false);
   const [selectedGoalId, setSelectedGoalId] = useState<string | null>(goals[0]?.id ?? null);
+
+  // Inline Contribution / Yield form state
   const [entryGoalId, setEntryGoalId] = useState<string | null>(null);
   const [entryContribution, setEntryContribution] = useState('');
   const [entryInterest, setEntryInterest] = useState('');
+  const [entrySourceAccountId, setEntrySourceAccountId] = useState<string>('');
 
   // New goal form state
   const [gName, setGName] = useState('');
@@ -88,14 +115,20 @@ export const GoalsPage: React.FC = () => {
   const [eLinkedId, setELinkedId] = useState('');
   const [eColor, setEColor] = useState(GOAL_COLORS[0]);
 
+  // Confirm delete goal modal
+  const [deletingGoal, setDeletingGoal] = useState<FinancialGoal | null>(null);
+
   useEffect(() => {
-    if (!editingGoal) return;
+    if (!editingGoal && !deletingGoal) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setEditingGoal(null);
+      if (e.key === 'Escape') {
+        setEditingGoal(null);
+        setDeletingGoal(null);
+      }
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [editingGoal]);
+  }, [editingGoal, deletingGoal]);
 
   const openEditGoal = (goal: FinancialGoal) => {
     setEditingGoal(goal);
@@ -113,19 +146,13 @@ export const GoalsPage: React.FC = () => {
   const handleSaveEditGoal = (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingGoal || !eName.trim()) return;
-    const parseNum = (s: string) => {
-      const c = s.replace(/[R$\s%]/g, '').trim();
-      if (!c) return 0;
-      if (c.includes(',') && c.includes('.')) return parseFloat(c.replace(/\./g, '').replace(',', '.')) || 0;
-      return parseFloat(c.replace(',', '.')) || 0;
-    };
-    const target = parseNum(eTarget);
+    const target = parseBRLInput(eTarget);
     if (target <= 0) return;
 
     const linkedInv = eLinkedId ? investments.find((a) => a.id === eLinkedId) : undefined;
     const currentVal = linkedInv
       ? Math.round(linkedInv.quantity * linkedInv.currentPrice * 100) / 100
-      : Math.max(0, parseNum(eCurrent));
+      : Math.max(0, parseBRLInput(eCurrent));
 
     updateGoal({
       ...editingGoal,
@@ -134,8 +161,8 @@ export const GoalsPage: React.FC = () => {
       currentAmount: currentVal,
       deadline: eDeadline || editingGoal.deadline,
       priority: ePriority,
-      monthlyContribution: Math.max(0, parseNum(eMonthly)),
-      expectedAnnualReturn: Math.max(0, parseNum(eReturn)),
+      monthlyContribution: Math.max(0, parseBRLInput(eMonthly)),
+      expectedAnnualReturn: Math.max(0, parseBRLInput(eReturn)),
       linkedInvestmentId: linkedInv?.id,
       linkedInvestment: linkedInv
         ? linkedInv.broker
@@ -152,6 +179,14 @@ export const GoalsPage: React.FC = () => {
     [goals, selectedGoalId]
   );
 
+  // Sync simulator rate when switching active goal
+  useEffect(() => {
+    if (activeGoal) {
+      setSimAnnualRate(activeGoal.expectedAnnualReturn);
+      setSimExtraMonthly(0);
+    }
+  }, [activeGoal?.id]);
+
   const totals = useMemo(() => {
     const target = goals.reduce((s, g) => s + g.targetAmount, 0);
     const current = goals.reduce((s, g) => s + g.currentAmount, 0);
@@ -159,7 +194,7 @@ export const GoalsPage: React.FC = () => {
     return { target, current, monthly, pct: target > 0 ? (current / target) * 100 : 0 };
   }, [goals]);
 
-  // Scenario simulation chart for activeGoal (24 months horizon)
+  // Scenario simulation chart for activeGoal
   const simulationData = useMemo(() => {
     if (!activeGoal) return [];
     const baseRate = simAnnualRate ?? activeGoal.expectedAnnualReturn;
@@ -190,14 +225,48 @@ export const GoalsPage: React.FC = () => {
     return points;
   }, [activeGoal, simExtraMonthly, simAnnualRate]);
 
+  // History entries for activeGoal (live investment movements if linked, otherwise goal.entries)
+  const activeGoalHistory = useMemo(() => {
+    if (!activeGoal) return [];
+    if (activeGoal.linkedInvestmentId) {
+      const inv = investments.find((a) => a.id === activeGoal.linkedInvestmentId);
+      if (!inv?.movements?.length) return [];
+      return [...inv.movements]
+        .sort((a, b) => b.date.localeCompare(a.date))
+        .slice(0, 12)
+        .map((m) => ({
+          id: m.id,
+          date: m.date,
+          kind: m.type === 'aporte' ? 'Aporte' : m.type === 'rendimento' ? 'Rendimento' : 'Resgate',
+          amount: m.type === 'resgate' ? -m.amount : m.amount,
+          note: m.note,
+        }));
+    }
+    return [...(activeGoal.entries ?? [])]
+      .sort((a, b) => b.date.localeCompare(a.date))
+      .slice(0, 12)
+      .map((e) => ({
+        id: e.id,
+        date: e.date,
+        kind:
+          e.contribution > 0 && e.interest > 0
+            ? 'Aporte + Juros'
+            : e.interest > 0
+            ? 'Rendimento'
+            : 'Aporte',
+        amount: (e.contribution || 0) + (e.interest || 0),
+        note: e.note,
+      }));
+  }, [activeGoal, investments]);
+
   const handleCreateGoal = (e: React.FormEvent) => {
     e.preventDefault();
-    const target = parseFloat(gTarget.replace(',', '.')) || 0;
+    const target = parseBRLInput(gTarget);
     if (!gName.trim() || target <= 0) return;
     const linkedInv = gLinkedId ? investments.find((a) => a.id === gLinkedId) : undefined;
     const initialCurrent = linkedInv
       ? Math.round(linkedInv.quantity * linkedInv.currentPrice * 100) / 100
-      : parseFloat(gCurrent.replace(',', '.')) || 0;
+      : Math.max(0, parseBRLInput(gCurrent));
 
     addGoal({
       name: gName.trim(),
@@ -205,8 +274,8 @@ export const GoalsPage: React.FC = () => {
       currentAmount: initialCurrent,
       deadline: gDeadline,
       priority: gPriority,
-      monthlyContribution: parseFloat(gMonthly.replace(',', '.')) || 0,
-      expectedAnnualReturn: parseFloat(gReturn.replace(',', '.')) || 10,
+      monthlyContribution: Math.max(0, parseBRLInput(gMonthly)),
+      expectedAnnualReturn: Math.max(0, parseBRLInput(gReturn) || 10),
       linkedInvestmentId: linkedInv?.id,
       linkedInvestment: linkedInv
         ? linkedInv.broker
@@ -224,18 +293,84 @@ export const GoalsPage: React.FC = () => {
     setShowNewForm(false);
   };
 
-  const handleAddEntry = (goalId: string) => {
-    const contribution = parseFloat(entryContribution.replace(',', '.')) || 0;
-    const interest = parseFloat(entryInterest.replace(',', '.')) || 0;
+  const handleAddEntry = (goal: FinancialGoal) => {
+    const contribution = Math.max(0, parseBRLInput(entryContribution));
+    const interest = Math.max(0, parseBRLInput(entryInterest));
     if (contribution === 0 && interest === 0) return;
-    addGoalEntry(goalId, {
-      date: getTodayISO(),
-      contribution,
-      interest,
-    });
+
+    const todayISO = getTodayISO();
+    const syncAcc = entrySourceAccountId || undefined;
+
+    if (goal.linkedInvestmentId) {
+      // Linked goal: push movements directly into the linked investment (and optionally debit bank account!)
+      if (contribution > 0) {
+        addInvestmentMovement(
+          goal.linkedInvestmentId,
+          {
+            type: 'aporte',
+            amount: contribution,
+            date: todayISO,
+            note: `Aporte via Meta: ${goal.name}`,
+          },
+          syncAcc
+            ? { syncAccountId: syncAcc, customDescription: `Aporte Meta — ${goal.name}` }
+            : undefined
+        );
+      }
+      if (interest > 0) {
+        addInvestmentMovement(goal.linkedInvestmentId, {
+          type: 'rendimento',
+          amount: interest,
+          date: todayISO,
+          note: `Rendimento via Meta: ${goal.name}`,
+        });
+      }
+    } else {
+      // Manual goal: record entry + optionally debit chosen bank account as a wealth transfer
+      addGoalEntry(goal.id, {
+        date: todayISO,
+        contribution,
+        interest,
+        note: syncAcc
+          ? `Origem: ${accounts.find((a) => a.id === syncAcc)?.name ?? 'Conta'}`
+          : undefined,
+      });
+      if (contribution > 0 && syncAcc) {
+        addTransaction({
+          description: `Aporte Meta — ${goal.name}`,
+          amount: Math.round(contribution * 100) / 100,
+          type: 'transfer',
+          categoryId: 'cat_outros',
+          subcategory: 'Aplicação em Investimento',
+          date: todayISO,
+          status: 'completed',
+          paymentMethod: 'transfer',
+          accountId: syncAcc,
+          tags: ['aporte', 'meta'],
+          notes: `Aporte registrado na meta ${goal.name}`,
+        });
+      }
+    }
+
     setEntryContribution('');
     setEntryInterest('');
+    setEntrySourceAccountId('');
     setEntryGoalId(null);
+  };
+
+  const simHasChanges =
+    Boolean(activeGoal) &&
+    (simExtraMonthly !== 0 ||
+      (simAnnualRate !== null && Math.abs(simAnnualRate - (activeGoal?.expectedAnnualReturn ?? 0)) > 0.05));
+
+  const handleApplySimulationToGoal = () => {
+    if (!activeGoal) return;
+    updateGoal({
+      ...activeGoal,
+      monthlyContribution: Math.max(0, activeGoal.monthlyContribution + simExtraMonthly),
+      expectedAnnualReturn: simAnnualRate ?? activeGoal.expectedAnnualReturn,
+    });
+    setSimExtraMonthly(0);
   };
 
   return (
@@ -243,9 +378,9 @@ export const GoalsPage: React.FC = () => {
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="font-display text-xl font-bold">Planejamento & Metas</h2>
+          <h2 className="font-display text-xl font-bold">Metas &amp; Sonhos</h2>
           <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-            Transforme sonhos em planos com aportes mensais, juros compostos e simulação de cenários.
+            Vincule metas aos seus investimentos para atualização automática ou acompanhe aportes com simulação de cenários.
           </p>
         </div>
 
@@ -305,7 +440,7 @@ export const GoalsPage: React.FC = () => {
               type="text"
               value={gTarget}
               onChange={(e) => setGTarget(e.target.value)}
-              placeholder="Valor necessário (R$)"
+              placeholder="Valor necessário (ex: 30.000,00)"
               className="viora-input px-3 py-2 text-xs tabular-nums"
             />
             <input
@@ -430,70 +565,50 @@ export const GoalsPage: React.FC = () => {
             return (
               <div
                 key={goal.id}
-                onClick={() => {
-                  setSelectedGoalId(goal.id);
-                  setSimAnnualRate(goal.expectedAnnualReturn);
-                  setSimExtraMonthly(0);
-                }}
+                onClick={() => setSelectedGoalId(goal.id)}
                 className="viora-card p-5 space-y-4 cursor-pointer transition-all"
                 style={{
                   borderColor: isSelected ? 'var(--accent-primary)' : undefined,
                 }}
               >
                 <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
+                  <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
                       <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: goal.color }} />
                       <h3 className="text-sm font-semibold truncate">{goal.name}</h3>
                     </div>
-                    {goal.linkedInvestment && (
-                      <p className="text-[11px] mt-0.5 truncate flex items-center gap-1.5" style={{ color: 'var(--text-muted)' }}>
-                        <Link2 size={11} style={{ color: 'var(--accent-secondary)' }} className="shrink-0" />
-                        <span className="truncate">{goal.linkedInvestment}</span>
-                        {goal.linkedInvestmentId && (
-                          <span
-                            className="px-1.5 py-0.2 rounded text-[9.5px] font-semibold shrink-0"
-                            style={{ backgroundColor: 'var(--income-soft)', color: 'var(--income)' }}
-                          >
-                            Auto
-                          </span>
-                        )}
-                      </p>
-                    )}
-                    {investments.length > 0 && (
-                      <div
-                        className="mt-1.5 max-w-[240px]"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <VioraSelect
-                          compact
-                          value={goal.linkedInvestmentId ?? ''}
-                          onChange={(invId) => {
-                            const inv = investments.find((a) => a.id === invId);
-                            updateGoal({
-                              ...goal,
-                              linkedInvestmentId: inv?.id,
-                              linkedInvestment: inv
-                                ? inv.broker
-                                  ? `${inv.ticker} (${inv.broker})`
-                                  : inv.ticker
-                                : undefined,
-                            });
-                          }}
-                          options={[
-                            { value: '', label: 'Sem vínculo (manual)' },
-                            ...investments.map((inv) => ({
-                              value: inv.id,
-                              label: `${inv.ticker}${inv.broker ? ` · ${inv.broker}` : ''}`,
-                              colorDot: '#8b5cf6',
-                            })),
-                          ]}
-                        />
-                      </div>
-                    )}
+
+                    {/* Clean clickable link badge (replaces cluttered inline select) */}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openEditGoal(goal);
+                      }}
+                      className="mt-1.5 inline-flex items-center gap-1.5 text-[10.5px] max-w-full cursor-pointer hover:underline"
+                      style={{ color: 'var(--text-muted)' }}
+                      title="Clique para vincular ou alterar investimento"
+                    >
+                      <Link2
+                        size={11}
+                        className="shrink-0"
+                        style={{ color: goal.linkedInvestmentId ? 'var(--income)' : 'var(--text-muted)' }}
+                      />
+                      <span className="truncate">
+                        {goal.linkedInvestment || 'Controle manual (vincular ativo)'}
+                      </span>
+                      {goal.linkedInvestmentId && (
+                        <span
+                          className="px-1.5 py-0.2 rounded text-[9px] font-semibold shrink-0"
+                          style={{ backgroundColor: 'var(--income-soft)', color: 'var(--income)' }}
+                        >
+                          Auto
+                        </span>
+                      )}
+                    </button>
                   </div>
 
-                  <div className="flex items-center gap-1.5 shrink-0">
+                  <div className="flex items-center gap-1 shrink-0">
                     <span
                       className="text-[10px] font-semibold px-2 py-0.5 rounded-full uppercase"
                       style={{
@@ -527,7 +642,7 @@ export const GoalsPage: React.FC = () => {
                     <button
                       onClick={(e) => {
                         e.stopPropagation();
-                        deleteGoal(goal.id);
+                        setDeletingGoal(goal);
                       }}
                       className="p-1 rounded-lg hover:bg-[var(--bg-muted)] cursor-pointer"
                       style={{ color: 'var(--text-muted)' }}
@@ -579,15 +694,22 @@ export const GoalsPage: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Inline Contribution / Interest Entry */}
+                {/* Inline Contribution / Interest Entry (syncs with Investment & Account!) */}
                 {entryGoalId === goal.id ? (
                   <div
-                    className="space-y-2 pt-1"
+                    className="space-y-2.5 pt-1 p-3 rounded-xl border animate-fade-up"
+                    style={{ backgroundColor: 'var(--bg-card-elevated)', borderColor: 'var(--border-subtle)' }}
                     onClick={(e) => e.stopPropagation()}
                   >
+                    {goal.linkedInvestmentId && (
+                      <p className="text-[10.5px]" style={{ color: 'var(--income)' }}>
+                        Lança direto no investimento vinculado ({goal.linkedInvestment}).
+                      </p>
+                    )}
                     <div className="grid grid-cols-2 gap-2">
                       <input
                         type="text"
+                        autoFocus
                         value={entryContribution}
                         onChange={(e) => setEntryContribution(e.target.value)}
                         placeholder="Aporte (R$)"
@@ -597,14 +719,32 @@ export const GoalsPage: React.FC = () => {
                         type="text"
                         value={entryInterest}
                         onChange={(e) => setEntryInterest(e.target.value)}
-                        placeholder="Juros / Var. (R$)"
+                        placeholder="Rendimento (R$)"
                         className="viora-input px-2.5 py-1.5 text-xs tabular-nums"
                       />
                     </div>
+                    {accounts.length > 0 && (
+                      <VioraSelect
+                        compact
+                        value={entrySourceAccountId}
+                        onChange={setEntrySourceAccountId}
+                        options={[
+                          { value: '', label: 'Não debitar conta bancária' },
+                          ...accounts.map((a) => ({
+                            value: a.id,
+                            label: `Debitar de ${a.name} (${formatBRL(getAccountBalance(a.id), privacyMode)})`,
+                            colorDot: a.color,
+                          })),
+                        ]}
+                      />
+                    )}
                     <div className="flex justify-end gap-2">
                       <button
                         type="button"
-                        onClick={() => setEntryGoalId(null)}
+                        onClick={() => {
+                          setEntryGoalId(null);
+                          setEntrySourceAccountId('');
+                        }}
                         className="text-[11px] px-2 py-1 cursor-pointer"
                         style={{ color: 'var(--text-muted)' }}
                       >
@@ -612,7 +752,7 @@ export const GoalsPage: React.FC = () => {
                       </button>
                       <button
                         type="button"
-                        onClick={() => handleAddEntry(goal.id)}
+                        onClick={() => handleAddEntry(goal)}
                         className="text-[11px] px-3 py-1 rounded-lg font-semibold text-white cursor-pointer"
                         style={{ backgroundColor: 'var(--accent-primary)' }}
                       >
@@ -626,6 +766,9 @@ export const GoalsPage: React.FC = () => {
                     onClick={(e) => {
                       e.stopPropagation();
                       setEntryGoalId(goal.id);
+                      setEntryContribution('');
+                      setEntryInterest('');
+                      setEntrySourceAccountId('');
                     }}
                     className="w-full py-2 rounded-xl text-xs font-medium border transition-colors cursor-pointer hover:bg-[var(--bg-hover)]"
                     style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
@@ -639,21 +782,34 @@ export const GoalsPage: React.FC = () => {
         </div>
       )}
 
-      {/* Interactive Scenario Simulator */}
+      {/* Interactive Scenario Simulator + Goal History */}
       {activeGoal && (
-        <div className="viora-card p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <Sparkles size={16} style={{ color: 'var(--accent-secondary)' }} />
-              <div>
-                <h3 className="text-sm font-semibold">Simulador de Cenários — {activeGoal.name}</h3>
-                <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                  Ajuste o aporte extra e o rendimento anual para visualizar quando alcançará seu objetivo.
-                </p>
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 items-start">
+          <div className="lg:col-span-2 viora-card p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Sparkles size={16} style={{ color: 'var(--accent-secondary)' }} />
+                <div>
+                  <h3 className="text-sm font-semibold">Simulador de Cenários — {activeGoal.name}</h3>
+                  <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                    Ajuste o aporte extra e o rendimento anual para ver onde cada cenário cruza a linha da meta.
+                  </p>
+                </div>
               </div>
+
+              {simHasChanges && (
+                <button
+                  type="button"
+                  onClick={handleApplySimulationToGoal}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-[11px] font-semibold text-white cursor-pointer hover:opacity-95"
+                  style={{ backgroundColor: 'var(--accent-primary)' }}
+                >
+                  <CheckCircle2 size={12} /> Aplicar plano na meta
+                </button>
+              )}
             </div>
 
-            <div className="flex flex-wrap items-center gap-4 text-xs">
+            <div className="flex flex-wrap items-center gap-5 text-xs">
               <label className="flex items-center gap-2">
                 <span style={{ color: 'var(--text-muted)' }}>Aporte extra:</span>
                 <input
@@ -663,7 +819,7 @@ export const GoalsPage: React.FC = () => {
                   step={50}
                   value={simExtraMonthly}
                   onChange={(e) => setSimExtraMonthly(Number(e.target.value))}
-                  className="w-24 accent-violet-500"
+                  className="w-28 accent-violet-500 cursor-pointer"
                 />
                 <span className="font-semibold tabular-nums">+{formatBRL(simExtraMonthly, privacyMode)}</span>
               </label>
@@ -677,72 +833,134 @@ export const GoalsPage: React.FC = () => {
                   step={0.5}
                   value={simAnnualRate ?? activeGoal.expectedAnnualReturn}
                   onChange={(e) => setSimAnnualRate(Number(e.target.value))}
-                  className="w-24 accent-violet-500"
+                  className="w-28 accent-violet-500 cursor-pointer"
                 />
                 <span className="font-semibold tabular-nums">
                   {(simAnnualRate ?? activeGoal.expectedAnnualReturn).toFixed(1)}%
                 </span>
               </label>
             </div>
+
+            <div className="h-[245px]">
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={simulationData} margin={{ top: 14, right: 16, left: 4, bottom: 4 }}>
+                  <defs>
+                    <linearGradient id="simGrad" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#8b5cf6" stopOpacity={0.35} />
+                      <stop offset="95%" stopColor="#8b5cf6" stopOpacity={0} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" stroke="var(--border-subtle)" vertical={false} />
+                  <XAxis dataKey="mes" tick={{ fill: 'var(--text-muted)', fontSize: 10 }} axisLine={false} tickLine={false} />
+                  <YAxis
+                    tick={{ fill: 'var(--text-muted)', fontSize: 10 }}
+                    axisLine={false}
+                    tickLine={false}
+                    width={58}
+                    tickFormatter={(v) => (privacyMode ? '••' : formatCompactBRL(v))}
+                  />
+                  <ReferenceLine
+                    y={activeGoal.targetAmount}
+                    stroke="#f59e0b"
+                    strokeDasharray="5 4"
+                    strokeWidth={1.5}
+                    label={{
+                      value: `Meta: ${formatCompactBRL(activeGoal.targetAmount, privacyMode)}`,
+                      position: 'insideTopRight',
+                      fill: '#f59e0b',
+                      fontSize: 10,
+                      fontWeight: 600,
+                    }}
+                  />
+                  <Tooltip
+                    formatter={(v: number) => formatBRL(v, privacyMode)}
+                    contentStyle={{
+                      backgroundColor: 'var(--bg-card)',
+                      borderColor: 'var(--border-strong)',
+                      borderRadius: '12px',
+                      fontSize: '12px',
+                    }}
+                  />
+                  <Area type="monotone" dataKey="Otimista" stroke="#34d399" strokeWidth={1.8} strokeDasharray="4 4" fill="none" isAnimationActive={false} />
+                  <Area type="monotone" dataKey="Seu Plano" stroke="#8b5cf6" strokeWidth={2.2} fill="url(#simGrad)" isAnimationActive={false} />
+                  <Area type="monotone" dataKey="Conservador" stroke="#94a3b8" strokeWidth={1.5} fill="none" isAnimationActive={false} />
+                </AreaChart>
+              </ResponsiveContainer>
+            </div>
+
+            <div className="flex items-center gap-2 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+              <TrendingUp size={13} style={{ color: 'var(--income)' }} />
+              <span>
+                Com aporte de{' '}
+                <strong>{formatBRL(activeGoal.monthlyContribution + simExtraMonthly, privacyMode)}/mês</strong> a{' '}
+                <strong>{(simAnnualRate ?? activeGoal.expectedAnnualReturn).toFixed(1)}% a.a.</strong>, previsão de conclusão:{' '}
+                <strong style={{ color: 'var(--accent-secondary)' }}>
+                  {(() => {
+                    const m = simulateMonthsToTarget(
+                      activeGoal.currentAmount,
+                      activeGoal.targetAmount,
+                      activeGoal.monthlyContribution + simExtraMonthly,
+                      simAnnualRate ?? activeGoal.expectedAnnualReturn
+                    );
+                    return m === 0 ? 'Já alcançada!' : m ? `${m} meses` : 'Mais de 30 anos';
+                  })()}
+                </strong>
+              </span>
+            </div>
           </div>
 
-          <div className="h-[240px]">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={simulationData} margin={{ top: 10, right: 12, left: 4, bottom: 4 }}>
-                <defs>
-                  <linearGradient id="simGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#8b5cf6" stopOpacity={0.35} />
-                    <stop offset="95%" stopColor="#8b5cf6" stopOpacity={0} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="var(--border-subtle)" vertical={false} />
-                <XAxis dataKey="mes" tick={{ fill: 'var(--text-muted)', fontSize: 10 }} axisLine={false} tickLine={false} />
-                <YAxis
-                  tick={{ fill: 'var(--text-muted)', fontSize: 10 }}
-                  axisLine={false}
-                  tickLine={false}
-                  width={58}
-                  tickFormatter={(v) => (privacyMode ? '••' : formatCompactBRL(v))}
-                />
-                <Tooltip
-                  formatter={(v: number) => formatBRL(v, privacyMode)}
-                  contentStyle={{
-                    backgroundColor: 'var(--bg-card)',
-                    borderColor: 'var(--border-strong)',
-                    borderRadius: '12px',
-                    fontSize: '12px',
-                  }}
-                />
-                <Area type="monotone" dataKey="Otimista" stroke="#34d399" strokeWidth={1.8} strokeDasharray="4 4" fill="none" isAnimationActive={false} />
-                <Area type="monotone" dataKey="Seu Plano" stroke="#8b5cf6" strokeWidth={2.2} fill="url(#simGrad)" isAnimationActive={false} />
-                <Area type="monotone" dataKey="Conservador" stroke="#94a3b8" strokeWidth={1.5} fill="none" isAnimationActive={false} />
-              </AreaChart>
-            </ResponsiveContainer>
-          </div>
+          {/* Goal Contributions / Yield History */}
+          <div className="viora-card p-5 space-y-3.5">
+            <div className="flex items-center gap-2">
+              <History size={15} style={{ color: 'var(--accent-secondary)' }} />
+              <div className="min-w-0">
+                <h3 className="text-sm font-semibold truncate">Histórico — {activeGoal.name}</h3>
+                <p className="text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+                  {activeGoal.linkedInvestmentId
+                    ? 'Movimentações do investimento vinculado'
+                    : 'Aportes e rendimentos lançados'}
+                </p>
+              </div>
+            </div>
 
-          <div className="flex items-center gap-2 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-            <TrendingUp size={13} style={{ color: 'var(--income)' }} />
-            <span>
-              Com aporte de{' '}
-              <strong>{formatBRL(activeGoal.monthlyContribution + simExtraMonthly, privacyMode)}/mês</strong> a{' '}
-              <strong>{(simAnnualRate ?? activeGoal.expectedAnnualReturn).toFixed(1)}% a.a.</strong>, previsão de conclusão:{' '}
-              <strong style={{ color: 'var(--accent-secondary)' }}>
-                {(() => {
-                  const m = simulateMonthsToTarget(
-                    activeGoal.currentAmount,
-                    activeGoal.targetAmount,
-                    activeGoal.monthlyContribution + simExtraMonthly,
-                    simAnnualRate ?? activeGoal.expectedAnnualReturn
-                  );
-                  return m === 0 ? 'Já alcançada!' : m ? `${m} meses` : 'Mais de 30 anos';
-                })()}
-              </strong>
-            </span>
+            {activeGoalHistory.length === 0 ? (
+              <p className="text-xs py-8 text-center" style={{ color: 'var(--text-muted)' }}>
+                Nenhum aporte ou rendimento registrado ainda nesta meta.
+              </p>
+            ) : (
+              <div className="space-y-2 max-h-[290px] overflow-y-auto viora-thin-scroll pr-1">
+                {activeGoalHistory.map((item) => (
+                  <div
+                    key={item.id}
+                    className="p-2.5 rounded-xl border flex items-center justify-between gap-2 text-xs"
+                    style={{
+                      backgroundColor: 'var(--bg-card-elevated)',
+                      borderColor: 'var(--border-subtle)',
+                    }}
+                  >
+                    <div className="min-w-0">
+                      <div className="font-medium truncate">{item.kind}</div>
+                      <div className="text-[10px] truncate" style={{ color: 'var(--text-muted)' }}>
+                        {formatDateBR(item.date)}
+                        {item.note ? ` · ${item.note}` : ''}
+                      </div>
+                    </div>
+                    <span
+                      className="font-semibold tabular-nums shrink-0"
+                      style={{ color: item.amount >= 0 ? 'var(--income)' : 'var(--expense)' }}
+                    >
+                      {item.amount >= 0 ? '+' : ''}
+                      {formatBRL(item.amount, privacyMode)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}
 
-      {/* Edit Goal Modal (Portal-rendered for always-centered viewport positioning) */}
+      {/* Edit Goal Modal */}
       {editingGoal &&
         createPortal(
           <div
@@ -918,6 +1136,69 @@ export const GoalsPage: React.FC = () => {
                 </button>
               </div>
             </form>
+          </div>,
+          document.body
+        )}
+
+      {/* Safe Delete Confirmation Modal */}
+      {deletingGoal &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[9000] flex items-center justify-center p-3 sm:p-4 bg-black/65 backdrop-blur-xs"
+            onClick={() => setDeletingGoal(null)}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-sm viora-card p-5 space-y-4 shadow-2xl animate-fade-up"
+              style={{ backgroundColor: 'var(--bg-card)' }}
+            >
+              <div className="flex items-start gap-3">
+                <div
+                  className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
+                  style={{ backgroundColor: 'var(--expense-soft)', color: 'var(--expense)' }}
+                >
+                  <Trash2 size={18} />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="font-display text-sm font-bold">Excluir meta?</h3>
+                  <p className="text-xs mt-1 font-medium truncate">{deletingGoal.name}</p>
+                  <p className="text-[11px] mt-0.5 tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                    Acumulado: {formatBRL(deletingGoal.currentAmount, privacyMode)} de{' '}
+                    {formatBRL(deletingGoal.targetAmount, privacyMode)}
+                  </p>
+                  {deletingGoal.linkedInvestmentId && (
+                    <p
+                      className="text-[10.5px] mt-2 px-2.5 py-1.5 rounded-lg"
+                      style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent-secondary)' }}
+                    >
+                      O investimento vinculado ({deletingGoal.linkedInvestment}) permanecerá intacto na sua carteira.
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setDeletingGoal(null)}
+                  className="px-3.5 py-2 rounded-xl text-xs font-medium hover:bg-[var(--bg-muted)] cursor-pointer"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    deleteGoal(deletingGoal.id);
+                    setDeletingGoal(null);
+                  }}
+                  className="px-4 py-2 rounded-xl text-xs font-semibold text-white cursor-pointer"
+                  style={{ backgroundColor: 'var(--expense)' }}
+                >
+                  Sim, excluir
+                </button>
+              </div>
+            </div>
           </div>,
           document.body
         )}

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Bell,
   ChevronLeft,
   ChevronRight,
   Cloud,
@@ -7,6 +8,7 @@ import {
   Database,
   Eye,
   EyeOff,
+  Landmark,
   Loader2,
   LogOut,
   Menu,
@@ -28,6 +30,7 @@ import { AppBootSkeleton, DashboardSkeleton } from './components/ui/VioraSkeleto
 import { QuickEntryModal } from './components/SmartEntryBar';
 import { CommandPalette } from './components/CommandPalette';
 import { LegalModal } from './components/LegalModal';
+import { OpenFinanceModal } from './components/OpenFinanceModal';
 import { OpenFinanceReviewModal } from './components/OpenFinanceReviewModal';
 import { OpenFinanceInvestmentConflictModal } from './components/OpenFinanceInvestmentConflictModal';
 import { DashboardPage } from './pages/DashboardPage';
@@ -37,7 +40,7 @@ import { PlanningPage } from './pages/PlanningPage';
 import { GoalsPage } from './pages/GoalsPage';
 import { CalendarPage } from './pages/CalendarPage';
 import { InvestmentsPage } from './pages/InvestmentsPage';
-import { NavSection } from './types/finance';
+import { NavSection, TransactionType } from './types/finance';
 
 const NAV_ITEMS: Array<{
   id: NavSection;
@@ -121,12 +124,17 @@ const VioraShell: React.FC = () => {
     syncStatus,
     pluggyConfig,
     applyPluggySync,
+    openFinanceModalOpen,
+    setOpenFinanceModalOpen,
+    setReviewModalOpen,
+    unreviewedOpenFinanceTxs,
   } = useFinance();
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [quickEntryOpen, setQuickEntryOpen] = useState(false);
   const [quickEntryMode, setQuickEntryMode] = useState<'smart' | 'manual' | 'import'>('smart');
+  const [quickEntryTxType, setQuickEntryTxType] = useState<TransactionType>('expense');
   const [cmdOpen, setCmdOpen] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
@@ -211,8 +219,12 @@ const VioraShell: React.FC = () => {
     return <AuthScreen />;
   }
 
-  const openQuickEntry = (mode: 'smart' | 'manual' | 'import' = 'smart') => {
+  const openQuickEntry = (
+    mode: 'smart' | 'manual' | 'import' = 'smart',
+    txType: TransactionType = 'expense'
+  ) => {
     setQuickEntryMode(mode);
+    setQuickEntryTxType(txType);
     setQuickEntryOpen(true);
   };
 
@@ -238,17 +250,28 @@ const VioraShell: React.FC = () => {
           borderColor: 'var(--border-subtle)',
         }}
       >
+        {/* Floating circular collapse/expand button on sidebar edge */}
+        <button
+          onClick={() => setSidebarCollapsed((v) => !v)}
+          className="hidden lg:flex absolute -right-3 top-[20px] z-50 w-6 h-6 rounded-full border items-center justify-center transition-all cursor-pointer hover:border-[var(--accent-primary)] hover:text-[var(--accent-secondary)] shadow-sm"
+          style={{
+            backgroundColor: 'var(--bg-card)',
+            borderColor: 'var(--border-strong)',
+            color: 'var(--text-muted)',
+          }}
+          title={sidebarCollapsed ? 'Expandir menu' : 'Recolher menu'}
+          aria-label={sidebarCollapsed ? 'Expandir menu' : 'Recolher menu'}
+        >
+          {sidebarCollapsed ? <ChevronRight size={13} strokeWidth={2} /> : <ChevronLeft size={13} strokeWidth={2} />}
+        </button>
+
         {/* Brand Header */}
-        <div className="h-[64px] px-4 flex items-center justify-between">
+        <div
+          className={`h-[64px] flex items-center ${
+            sidebarCollapsed ? 'justify-center px-0' : 'justify-between px-4'
+          }`}
+        >
           <VioraLogo compact={sidebarCollapsed} size="sm" />
-          <button
-            onClick={() => setSidebarCollapsed((v) => !v)}
-            className="hidden lg:flex p-1.5 rounded-lg transition-colors cursor-pointer hover:bg-[var(--bg-hover)]"
-            style={{ color: 'var(--text-muted)' }}
-            title={sidebarCollapsed ? 'Expandir menu' : 'Recolher menu'}
-          >
-            {sidebarCollapsed ? <ChevronRight size={15} strokeWidth={1.6} /> : <ChevronLeft size={15} strokeWidth={1.6} />}
-          </button>
           <button
             onClick={() => setMobileMenuOpen(false)}
             className="lg:hidden p-1.5 rounded-lg cursor-pointer"
@@ -416,6 +439,68 @@ const VioraShell: React.FC = () => {
               </kbd>
             </button>
 
+            {/* Open Finance Quick Access / Status */}
+            <button
+              onClick={() => setOpenFinanceModalOpen(true)}
+              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl border text-xs font-medium transition-colors cursor-pointer hover:border-[var(--accent-primary)]"
+              style={{
+                backgroundColor: pluggyConfig?.clientId ? 'var(--accent-soft)' : 'var(--bg-card)',
+                borderColor: 'var(--border-subtle)',
+                color: pluggyConfig?.clientId ? 'var(--accent-secondary)' : 'var(--text-secondary)',
+              }}
+              title={
+                pluggyConfig?.lastSyncedAt
+                  ? `Open Finance conectado · Último sync: ${new Date(pluggyConfig.lastSyncedAt).toLocaleString('pt-BR')}`
+                  : 'Conectar ou sincronizar bancos via Open Finance'
+              }
+            >
+              <Landmark size={14} />
+              <span className="hidden xl:inline">Open Finance</span>
+              {pluggyConfig?.clientId && (
+                <span
+                  className="w-1.5 h-1.5 rounded-full"
+                  style={{ backgroundColor: 'var(--income)' }}
+                />
+              )}
+            </button>
+
+            {/* Open Finance Pending Confirmations Bell */}
+            <button
+              onClick={() =>
+                unreviewedOpenFinanceTxs.length > 0
+                  ? setReviewModalOpen(true)
+                  : setOpenFinanceModalOpen(true)
+              }
+              className="relative p-2 rounded-xl border cursor-pointer transition-colors"
+              style={{
+                backgroundColor:
+                  unreviewedOpenFinanceTxs.length > 0 ? 'var(--accent-soft)' : 'var(--bg-card)',
+                borderColor:
+                  unreviewedOpenFinanceTxs.length > 0
+                    ? 'var(--accent-primary)'
+                    : 'var(--border-subtle)',
+                color:
+                  unreviewedOpenFinanceTxs.length > 0
+                    ? 'var(--accent-secondary)'
+                    : 'var(--text-secondary)',
+              }}
+              title={
+                unreviewedOpenFinanceTxs.length > 0
+                  ? `${unreviewedOpenFinanceTxs.length} lançamento(s) do Open Finance aguardando confirmação`
+                  : 'Sem novas notificações do Open Finance (clique para sincronizar)'
+              }
+            >
+              <Bell size={16} />
+              {unreviewedOpenFinanceTxs.length > 0 && (
+                <span
+                  className="absolute -top-1 -right-1 min-w-[17px] h-[17px] px-1 rounded-full text-[10px] font-bold text-white flex items-center justify-center tabular-nums"
+                  style={{ backgroundColor: 'var(--accent-primary)' }}
+                >
+                  {unreviewedOpenFinanceTxs.length > 9 ? '9+' : unreviewedOpenFinanceTxs.length}
+                </span>
+              )}
+            </button>
+
             {/* Smart AI Launch Button (header: larger icon, soft lilac in Light mode, deep violet in Dark mode) */}
             <button
               onClick={() => openQuickEntry('smart')}
@@ -494,7 +579,7 @@ const VioraShell: React.FC = () => {
 
               {profileMenuOpen && (
                 <div
-                  className="absolute right-0 mt-2 w-56 viora-card p-2 z-50 space-y-1 animate-fade-up"
+                  className="absolute right-0 mt-2 w-60 viora-card p-2 z-50 space-y-1 animate-fade-up"
                   style={{ boxShadow: 'var(--shadow-modal)' }}
                 >
                   <div className="px-3 py-2 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
@@ -508,10 +593,10 @@ const VioraShell: React.FC = () => {
                       loadDemoData();
                       setProfileMenuOpen(false);
                     }}
-                    className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs hover:bg-[var(--bg-hover)] cursor-pointer"
+                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs text-left whitespace-nowrap hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    <Database size={14} style={{ color: 'var(--accent-secondary)' }} />
-                    Carregar dados demo
+                    <Database size={14} className="shrink-0" style={{ color: 'var(--accent-secondary)' }} />
+                    <span>Carregar dados demo</span>
                   </button>
                   <button
                     onClick={() => {
@@ -519,31 +604,31 @@ const VioraShell: React.FC = () => {
                       setLegalTab('privacy');
                       setLegalOpen(true);
                     }}
-                    className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs hover:bg-[var(--bg-hover)] cursor-pointer"
+                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs text-left whitespace-nowrap hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    <ShieldCheck size={14} style={{ color: 'var(--income)' }} />
-                    Privacidade (LGPD) &amp; Termos
+                    <ShieldCheck size={14} className="shrink-0" style={{ color: 'var(--income)' }} />
+                    <span>Privacidade (LGPD) &amp; Termos</span>
                   </button>
                   <button
                     onClick={() => {
                       setProfileMenuOpen(false);
                       setConfirmClearOpen(true);
                     }}
-                    className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs hover:bg-[var(--bg-hover)] cursor-pointer"
+                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs text-left whitespace-nowrap hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    <Trash2 size={14} style={{ color: 'var(--text-muted)' }} />
-                    Zerar meus dados
+                    <Trash2 size={14} className="shrink-0" style={{ color: 'var(--text-muted)' }} />
+                    <span>Zerar meus dados</span>
                   </button>
                   <button
                     onClick={() => {
                       setProfileMenuOpen(false);
                       logout();
                     }}
-                    className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs hover:bg-[var(--expense-soft)] cursor-pointer"
+                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs text-left whitespace-nowrap hover:bg-[var(--expense-soft)] cursor-pointer"
                     style={{ color: 'var(--expense)' }}
                   >
-                    <LogOut size={14} />
-                    Sair da conta
+                    <LogOut size={14} className="shrink-0" />
+                    <span>Sair da conta</span>
                   </button>
                 </div>
               )}
@@ -653,6 +738,7 @@ const VioraShell: React.FC = () => {
         open={quickEntryOpen}
         onClose={() => setQuickEntryOpen(false)}
         initialMode={quickEntryMode}
+        initialTxType={quickEntryTxType}
       />
       <CommandPalette
         open={cmdOpen}
@@ -747,6 +833,10 @@ const VioraShell: React.FC = () => {
         onClose={() => setLegalOpen(false)}
       />
 
+      <OpenFinanceModal
+        open={openFinanceModalOpen}
+        onClose={() => setOpenFinanceModalOpen(false)}
+      />
       <OpenFinanceReviewModal />
       <OpenFinanceInvestmentConflictModal />
     </div>

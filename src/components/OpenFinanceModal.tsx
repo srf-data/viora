@@ -284,7 +284,7 @@ export const OpenFinanceModal: React.FC<OpenFinanceModalProps> = ({ open, onClos
                 <br />
                 {result.addedTransactions > 0 ? (
                   <>
-                    <strong>{result.addedTransactions} novo(s) lançamento(s)</strong> encontrado(s) — abrindo tela para escolher categorias...
+                    <strong>{result.addedTransactions} novo(s) lançamento(s)</strong> importado(s) com categoria automática — confirme quando quiser pelo sino ou Dashboard.
                   </>
                 ) : (
                   <>Tudo em dia! Nenhuma movimentação nova pendente.</>

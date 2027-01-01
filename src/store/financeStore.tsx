@@ -59,6 +59,7 @@ interface PersistedUserData {
   goals: FinancialGoal[];
   savingsTargetPct?: number;
   monthlyBudgetOverride?: number;
+  budgetMode?: 'planning' | 'custom';
   investments?: InvestmentAsset[];
   stockTrades?: StockTrade[];
   optionTrades?: OptionTrade[];
@@ -101,7 +102,13 @@ interface FinanceContextValue {
   addTransaction: (tx: Omit<Transaction, 'id' | 'createdAt'>, installmentsCount?: number) => void;
   addTransactionsBatch: (txs: Array<Omit<Transaction, 'id' | 'createdAt'>>) => void;
   updateTransaction: (id: string, patch: Partial<Omit<Transaction, 'id' | 'createdAt'>>) => void;
+  updateTransactionsBatch: (
+    ids: string[],
+    patch: Partial<Omit<Transaction, 'id' | 'createdAt'>>,
+    options?: { addTag?: string; confirmReview?: boolean }
+  ) => void;
   deleteTransaction: (id: string) => void;
+  deleteTransactionsBatch: (ids: string[]) => void;
   duplicateTransaction: (id: string) => void;
   toggleTransactionStatus: (id: string) => void;
   payCardInvoice: (params: {
@@ -117,6 +124,7 @@ interface FinanceContextValue {
   }) => void;
 
   addAccount: (acc: Omit<BankAccount, 'id'>) => void;
+  updateAccount: (acc: BankAccount) => void;
   deleteAccount: (id: string) => void;
   reconcileAccountBalance: (accountId: string, actualBalanceToday: number) => void;
 
@@ -137,6 +145,8 @@ interface FinanceContextValue {
   setSavingsTargetPct: (pct: number) => void;
   monthlyBudgetOverride?: number;
   setMonthlyBudgetOverride: (val: number | undefined) => void;
+  budgetMode: 'planning' | 'custom';
+  setBudgetMode: (mode: 'planning' | 'custom') => void;
 
   investments: InvestmentAsset[];
   addInvestment: (asset: Omit<InvestmentAsset, 'id'>) => void;
@@ -196,6 +206,19 @@ interface FinanceContextValue {
 
   pluggyConfig?: PluggyConfig;
   setPluggyConfig: (cfg: PluggyConfig | undefined) => void;
+  openFinanceModalOpen: boolean;
+  setOpenFinanceModalOpen: (open: boolean) => void;
+  reviewModalOpen: boolean;
+  setReviewModalOpen: (open: boolean) => void;
+  unreviewedOpenFinanceTxs: Transaction[];
+  confirmOpenFinanceTx: (
+    txId: string,
+    patch?: Partial<Pick<Transaction, 'description' | 'categoryId' | 'type' | 'notes'>>,
+    options?: { learnRule?: boolean }
+  ) => void;
+  confirmAllOpenFinanceTxs: () => void;
+  linkOpenFinanceTxToManual: (openFinanceTxId: string, manualTxId: string) => void;
+  dismissOpenFinanceTx: (txId: string) => void;
   applyPluggySync: (
     payload: PluggySyncResponse,
     options?: { sendNewTxsToReview?: boolean }
@@ -234,7 +257,8 @@ interface FinanceContextValue {
   // Derived financial helpers (consistent accounting - no double counting)
   getAccountBalance: (accountId: string) => number;
   getCardCurrentInvoice: (cardId: string) => number;
-  getCardNextInvoices: (cardId: string) => Array<{ monthLabel: string; amount: number }>;
+  getCardCommittedLimit: (cardId: string) => number;
+  getCardNextInvoices: (cardId: string, monthsCount?: number) => Array<{ monthLabel: string; amount: number }>;
   totalAvailableBalance: number;
 }
 
@@ -284,6 +308,24 @@ function createDemoUserData(): PersistedUserData {
   };
 }
 
+function pruneUnusedDefaultAccount(
+  accounts: BankAccount[],
+  transactions: Transaction[]
+): BankAccount[] {
+  if (accounts.length <= 1) return accounts;
+  const hasRealAccount = accounts.some((a) => a.id !== 'acc_default');
+  if (!hasRealAccount) return accounts;
+  const defaultUsed = transactions.some(
+    (t) =>
+      t.accountId === 'acc_default' ||
+      t.toAccountId === 'acc_default' ||
+      Boolean(t.paymentSplits?.some((sp) => sp.accountId === 'acc_default'))
+  );
+  return accounts.filter(
+    (a) => !(a.id === 'acc_default' && a.initialBalance === 0 && !defaultUsed)
+  );
+}
+
 const FinanceContext = createContext<FinanceContextValue | null>(null);
 
 export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -326,6 +368,8 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
   >([]);
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const [pendingPluggyReview, setPendingPluggyReview] = useState<PendingOpenFinanceTx[]>([]);
+  const [openFinanceModalOpen, setOpenFinanceModalOpen] = useState(false);
+  const [reviewModalOpen, setReviewModalOpen] = useState(false);
   const [pendingInvestmentConflicts, setPendingInvestmentConflicts] = useState<
     PendingOpenFinanceInvestmentConflict[]
   >([]);
@@ -375,12 +419,29 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       });
 
       const transactions = (rawTxs ?? []).map((t) => {
+        const text = `${t.description} ${t.subcategory ?? ''}`
+          .toLowerCase()
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '');
+        // Legacy investment redemptions saved as 'income' should be wealth transfers (investment -> account)
+        // so account balance stays identical while Income / Independenciômetro are not inflated
+        if (
+          t.type === 'income' &&
+          ((t.tags ?? []).includes('resgate') ||
+            t.subcategory === 'Resgate de Investimentos' ||
+            /^resgate\b/.test(text))
+        ) {
+          return {
+            ...t,
+            type: 'transfer' as const,
+            accountId: undefined,
+            toAccountId: t.toAccountId ?? t.accountId,
+            categoryId: 'cat_outros',
+            tags: Array.from(new Set([...(t.tags ?? []), 'resgate', 'investimento'])),
+          };
+        }
         if (t.type === 'income' && t.categoryId === 'cat_rec_ativa') {
-          const text = `${t.description} ${t.subcategory ?? ''}`
-            .toLowerCase()
-            .normalize('NFD')
-            .replace(/[\u0300-\u036f]/g, '');
-          if (text.includes('resgate') || text.includes('rendimento') || text.includes('dividendo')) {
+          if (text.includes('rendimento') || text.includes('dividendo')) {
             return { ...t, categoryId: 'cat_rec_passiva' };
           }
         }
@@ -410,13 +471,14 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
           const parsed = JSON.parse(raw) as PersistedUserData;
           const norm = normalizeCategoriesAndTransactions(parsed.categories, parsed.transactions);
           setData({
-            accounts: parsed.accounts ?? [],
+            accounts: pruneUnusedDefaultAccount(parsed.accounts ?? [], norm.transactions),
             cards: parsed.cards ?? [],
             categories: norm.categories,
             transactions: norm.transactions,
             goals: parsed.goals ?? [],
             savingsTargetPct: parsed.savingsTargetPct,
             monthlyBudgetOverride: parsed.monthlyBudgetOverride,
+            budgetMode: parsed.budgetMode ?? 'planning',
             investments: normalizeInvestments(parsed.investments ?? (user.isDemo ? DEMO_INVESTMENTS : [])),
             stockTrades: parsed.stockTrades ?? (user.isDemo ? DEMO_STOCK_TRADES : []),
             optionTrades: parsed.optionTrades ?? (user.isDemo ? DEMO_OPTION_TRADES : []),
@@ -451,13 +513,14 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
             const parsed = row.data as PersistedUserData;
             const norm = normalizeCategoriesAndTransactions(parsed.categories, parsed.transactions);
             setData({
-              accounts: parsed.accounts ?? [],
+              accounts: pruneUnusedDefaultAccount(parsed.accounts ?? [], norm.transactions),
               cards: parsed.cards ?? [],
               categories: norm.categories,
               transactions: norm.transactions,
               goals: parsed.goals ?? [],
               savingsTargetPct: parsed.savingsTargetPct,
               monthlyBudgetOverride: parsed.monthlyBudgetOverride,
+              budgetMode: parsed.budgetMode ?? 'planning',
               investments: normalizeInvestments(parsed.investments),
               stockTrades: parsed.stockTrades ?? [],
               optionTrades: parsed.optionTrades ?? [],
@@ -636,12 +699,59 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     showToast('Movimentação atualizada.', true);
   };
 
+  const updateTransactionsBatch = (
+    ids: string[],
+    patch: Partial<Omit<Transaction, 'id' | 'createdAt'>>,
+    options?: { addTag?: string; confirmReview?: boolean }
+  ) => {
+    if (ids.length === 0) return;
+    const idSet = new Set(ids);
+    const cleanTag = options?.addTag?.trim().replace(/^#/, '');
+    setData((prev) => {
+      pushUndo(prev.transactions);
+      return {
+        ...prev,
+        transactions: prev.transactions.map((t) => {
+          if (!idSet.has(t.id)) return t;
+          const nextTags = cleanTag
+            ? Array.from(new Set([...(t.tags ?? []), cleanTag]))
+            : t.tags;
+          const card = t.cardId ? prev.cards.find((c) => c.id === t.cardId) : undefined;
+          const isCreditPurchase =
+            t.type === 'expense' && (t.paymentMethod === 'credit' || card?.kind === 'credit');
+          // Protect credit card purchase status from blind bulk status flips
+          const safePatch =
+            isCreditPurchase && patch.status !== undefined
+              ? { ...patch, status: t.status }
+              : patch;
+          return {
+            ...t,
+            ...safePatch,
+            tags: nextTags,
+            ...(options?.confirmReview ? { needsReview: false } : {}),
+          };
+        }),
+      };
+    });
+    showToast(`${ids.length} movimentação(ões) atualizada(s) em lote.`, true);
+  };
+
   const deleteTransaction = (id: string) => {
     setData((prev) => {
       pushUndo(prev.transactions);
       return { ...prev, transactions: prev.transactions.filter((t) => t.id !== id) };
     });
     showToast('Movimentação removida.', true);
+  };
+
+  const deleteTransactionsBatch = (ids: string[]) => {
+    if (ids.length === 0) return;
+    const idSet = new Set(ids);
+    setData((prev) => {
+      pushUndo(prev.transactions);
+      return { ...prev, transactions: prev.transactions.filter((t) => !idSet.has(t.id)) };
+    });
+    showToast(`${ids.length} movimentação(ões) removida(s).`, true);
   };
 
   const duplicateTransaction = (id: string) => {
@@ -712,13 +822,14 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     const pendingTotal = invoicePendingTxs.reduce((s, t) => s + t.amount, 0);
     const priorPartialPaid = data.transactions
-      .filter(
-        (t) =>
-          t.type === 'invoice_payment' &&
-          t.status === 'completed' &&
-          t.cardId === params.cardId &&
-          t.tags.includes('fatura_parcial')
-      )
+      .filter((t) => {
+        if (t.type !== 'invoice_payment' || t.status !== 'completed' || t.cardId !== params.cardId) {
+          return false;
+        }
+        if (!t.tags.includes('fatura_parcial')) return false;
+        const ymTag = t.tags.find((tag) => tag.startsWith('fatura_ym:'));
+        return !ymTag || ymTag === `fatura_ym:${targetDueYM}`;
+      })
       .reduce((s, t) => s + t.amount, 0);
 
     const remainingBefore = Math.max(0, Math.round((pendingTotal - priorPartialPaid) * 100) / 100);
@@ -740,7 +851,9 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       paymentMethod: params.paymentMethod || 'pix',
       accountId: params.linkedAccountId || card?.linkedAccountId || data.accounts[0]?.id,
       cardId: params.cardId,
-      tags: isPartial ? ['fatura', 'fatura_parcial'] : ['fatura'],
+      tags: isPartial
+        ? ['fatura', 'fatura_parcial', `fatura_ym:${targetDueYM}`]
+        : ['fatura', `fatura_ym:${targetDueYM}`],
       notes: isPartial
         ? `Pagamento parcial da fatura (restante: ${(remainingBefore - cleanAmount).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })})`
         : `Fatura com vencimento em ${resolvedDueDate}`,
@@ -751,9 +864,14 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       pushUndo(prev.transactions);
       const updated = prev.transactions.map((t) => {
         if (!isPartial && t.paymentSplits && t.paymentSplits.length > 0) {
-          const hasMatchingCreditSplit = t.paymentSplits.some(
-            (sp) => sp.method === 'credit' && sp.cardId === params.cardId && (sp.status ?? t.status) === 'pending'
-          );
+          const txDueYM = card
+            ? computeCardDueDateISO(t.date, card.closingDay, card.dueDay).slice(0, 7)
+            : t.date.slice(0, 7);
+          const hasMatchingCreditSplit =
+            txDueYM === targetDueYM &&
+            t.paymentSplits.some(
+              (sp) => sp.method === 'credit' && sp.cardId === params.cardId && (sp.status ?? t.status) === 'pending'
+            );
           if (hasMatchingCreditSplit) {
             const nextSplits = t.paymentSplits.map((sp) =>
               sp.method === 'credit' && sp.cardId === params.cardId
@@ -771,14 +889,17 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         if (!isPartial && idSet.has(t.id)) {
           return { ...t, status: 'completed' as const };
         }
-        // When the invoice is fully settled, clear 'fatura_parcial' tag from prior partial payments of this card
+        // When the invoice is fully settled, clear 'fatura_parcial' tag from prior partial payments of this billing cycle
         if (
           !isPartial &&
           t.type === 'invoice_payment' &&
           t.cardId === params.cardId &&
           t.tags.includes('fatura_parcial')
         ) {
-          return { ...t, tags: t.tags.filter((tag) => tag !== 'fatura_parcial') };
+          const ymTag = t.tags.find((tag) => tag.startsWith('fatura_ym:'));
+          if (!ymTag || ymTag === `fatura_ym:${targetDueYM}`) {
+            return { ...t, tags: t.tags.filter((tag) => tag !== 'fatura_parcial') };
+          }
         }
         return t;
       });
@@ -813,9 +934,20 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const addAccount = (acc: Omit<BankAccount, 'id'>) => {
     setData((prev) => ({
       ...prev,
-      accounts: [...prev.accounts, { ...acc, id: generateId('acc') }],
+      accounts: pruneUnusedDefaultAccount(
+        [...prev.accounts, { ...acc, id: generateId('acc') }],
+        prev.transactions
+      ),
     }));
     showToast('Conta bancária adicionada.');
+  };
+
+  const updateAccount = (acc: BankAccount) => {
+    setData((prev) => ({
+      ...prev,
+      accounts: prev.accounts.map((a) => (a.id === acc.id ? acc : a)),
+    }));
+    showToast(`Conta ${acc.name} atualizada.`);
   };
 
   const deleteAccount = (id: string) => {
@@ -993,8 +1125,13 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     showToast(
       clean !== undefined
         ? `Orçamento mensal atualizado para ${clean.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}.`
-        : 'Orçamento mensal voltou a acompanhar o salário automaticamente.'
+        : 'Teto livre voltou a acompanhar sua renda mensal.'
     );
+  };
+
+  const budgetMode: 'planning' | 'custom' = data.budgetMode ?? 'planning';
+  const setBudgetMode = (mode: 'planning' | 'custom') => {
+    setData((prev) => ({ ...prev, budgetMode: mode }));
   };
 
   const investments = data.investments ?? [];
@@ -1023,46 +1160,83 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     let addedTransactions = 0;
     let skippedDuplicates = 0;
     let syncedInvestments = 0;
-    const queuedForReview: PendingOpenFinanceTx[] = [];
     const queuedConflicts: PendingOpenFinanceInvestmentConflict[] = [];
 
     const inferPluggyCategory = (
       type: 'income' | 'expense',
       description: string,
-      hint?: string
+      hint?: string,
+      merchant?: string,
+      places: SavedPlace[] = [],
+      history: Transaction[] = []
     ): string => {
-      const text = `${description} ${hint ?? ''}`
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .toLowerCase();
+      const cleanStr = (s: string) =>
+        s
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .toLowerCase();
+
+      const descNorm = cleanStr(description);
+      const merchNorm = cleanStr(merchant ?? '');
+      const text = cleanStr(`${description} ${merchant ?? ''} ${hint ?? ''}`);
+
+      // 1. Check user's learned SavedPlaces first (highest priority)
+      for (const p of places) {
+        if (!p.defaultCategoryId) continue;
+        const pNorm = cleanStr(p.name);
+        if (pNorm.length >= 3 && (descNorm.includes(pNorm) || (merchNorm && merchNorm.includes(pNorm)))) {
+          return p.defaultCategoryId;
+        }
+      }
+
+      // 2. Learn from user's own confirmed history (same merchant or matching core description)
+      const coreDesc = descNorm.replace(/\d+/g, '').replace(/\s+/g, ' ').trim();
+      for (const h of history) {
+        if (h.needsReview || h.type !== type) continue;
+        const hMerch = cleanStr(h.merchant ?? '');
+        const hDesc = cleanStr(h.description).replace(/\d+/g, '').replace(/\s+/g, ' ').trim();
+        if (
+          (merchNorm.length >= 3 && hMerch && (hMerch === merchNorm || hMerch.includes(merchNorm) || merchNorm.includes(hMerch))) ||
+          (coreDesc.length >= 5 && hDesc.length >= 5 && (hDesc === coreDesc || hDesc.startsWith(coreDesc.slice(0, 14))))
+        ) {
+          return h.categoryId;
+        }
+      }
 
       if (type === 'income') {
-        if (/resgate|rendimento|dividendo|jcp|juros|aluguel/.test(text)) return 'cat_rec_passiva';
+        if (/rendimento|dividendo|jcp|juros|aluguel|provento|interest|dividend|yield/.test(text)) {
+          return 'cat_rec_passiva';
+        }
         return 'cat_rec_ativa';
       }
-      if (/supermercado|mercado|padaria|restaurante|ifood|lanche|cafe|food|grocer|acougue/.test(text)) {
+
+      // 3. Rich Brazilian merchants + Pluggy categories (PT & EN)
+      if (/supermercado|mercado|atacad|assai|carrefour|pao de acucar|extra|dia |hortifruti|sacolao|padaria|panific|restaurante|ifood|rappi|ze delivery|lanche|hamburg|pizza|sushi|cafe|starbucks|mcdonald|burger king|acougue|food|grocer|dining|bakery/.test(text)) {
         return 'cat_alimentacao';
       }
-      if (/uber|99|taxi|posto|combustivel|gasolina|estacionamento|pedagio|transport/.test(text)) {
+      if (/uber|99app|99pop|99 |taxi|cabify|posto|combustivel|gasolina|etanol|shell|ipiranga|petrobras|estacionamento|estapar|sem parar|veloe|pedagio|bilhete unico|metro|onibus|oficina|mecanica|ipva|transport|fuel|parking|automotive/.test(text)) {
         return 'cat_transporte';
       }
-      if (/aluguel|condominio|luz|energia|agua|internet|celular|telefone|vivo|claro|tim|housing|utilities/.test(text)) {
+      if (/aluguel|quintoandar|condominio|luz|energia|enel|cpfl|cemig|light|agua|sabesp|sanepar|gas|comgas|iptu|internet|vivo|claro|tim |oi |net |celular|telefone|diarista|faxina|housing|utilities|telecom|rent/.test(text)) {
         return 'cat_moradia';
       }
-      if (/farmacia|drogasil|medico|dentista|clinica|hospital|saude|health/.test(text)) {
+      if (/farmacia|drogasil|droga raia|drogaria|pague menos|panvel|medico|dentista|clinica|hospital|laboratorio|fleury|exame|unimed|amil|sulamerica|bradesco saude|psicolog|barbearia|salao|estetica|boticario|sephora|saude|health|pharmacy|medical/.test(text)) {
         return 'cat_saude';
       }
-      if (/curso|faculdade|escola|livro|educacao|education/.test(text)) {
+      if (/curso|faculdade|universidade|escola|colegio|udemy|alura|coursera|ingles|livraria|saraiva|amazon kindle|papelaria|kalunga|educacao|education|school|tuition/.test(text)) {
         return 'cat_educacao';
       }
-      if (/netflix|spotify|cinema|steam|bar|viagem|hotel|lazer|entertainment|leisure/.test(text)) {
+      if (/netflix|spotify|disney|hbo|max |prime video|youtube|apple\.com|google one|icloud|chatgpt|openai|cinema|cinemark|ingresso|steam|playstation|xbox|nintendo|smart fit|bluefit|academia|gympass|wellhub|bar |pub |balada|viagem|airbnb|booking|latam|gol |azul |hotel|lazer|entertainment|leisure|streaming|subscription|travel/.test(text)) {
         return 'cat_lazer';
       }
-      if (/roupa|renner|zara|riachuelo|shein|shopee|shopping|vestuario|clothing/.test(text)) {
+      if (/roupa|renner|zara|riachuelo|c&a|cea |hering|nike|adidas|centauro|netshoes|shein|calcado|tenis|vestuario|clothing|apparel|fashion/.test(text)) {
         return 'cat_vestuario';
       }
-      if (/pet|racao|veterinario/.test(text)) {
+      if (/petz|cobasi|petlove|pet shop|petshop|racao|veterinari|pet/.test(text)) {
         return 'cat_pet';
+      }
+      if (/amazon|mercado livre|mercadolivre|shopee|magalu|magazine luiza|kabum|casas bahia|fast shop|eletro|presente|seguro|previdencia|imposto|shopping|electronics/.test(text)) {
+        return 'cat_outros';
       }
       return 'cat_diversos';
     };
@@ -1107,10 +1281,20 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const pluggyAccIdToVioraAccId = new Map<string, string>();
       const pluggyCardIdToVioraCardId = new Map<string, string>();
 
-      // Helper: net cashflow of existing completed transactions on a bank account
-      const getCompletedTxNetForAcc = (accountId: string): number => {
+      // Helper: net cashflow of completed transactions on a bank account (including paymentSplits)
+      const getCompletedTxNetForAcc = (accountId: string, txList: Transaction[]): number => {
         let net = 0;
-        for (const tx of prev.transactions) {
+        for (const tx of txList) {
+          if (tx.type === 'expense' && tx.paymentSplits && tx.paymentSplits.length > 0) {
+            for (const sp of tx.paymentSplits) {
+              if ((sp.status ?? tx.status) !== 'completed') continue;
+              if (sp.method === 'credit') continue;
+              if ((sp.accountId ?? tx.accountId) === accountId) {
+                net -= sp.amount;
+              }
+            }
+            continue;
+          }
           if (tx.status !== 'completed') continue;
           if (tx.accountId === accountId) {
             if (tx.type === 'income') net += tx.amount;
@@ -1124,7 +1308,8 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         return net;
       };
 
-      // 1. Merge Bank Accounts (keeping displayed balance synced with Open Finance)
+      // 1. Merge Bank Accounts (official Open Finance balances will be reconciled AFTER merging new transactions!)
+      const officialBalancesByAccId = new Map<string, number>();
       for (const pAcc of payload.accounts ?? []) {
         const inst = (VALID_INSTITUTIONS.has(pAcc.institution) ? pAcc.institution : 'outro') as BankAccount['institution'];
         const existingIdx = nextAccounts.findIndex(
@@ -1134,14 +1319,13 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         );
         if (existingIdx >= 0) {
           const ex = nextAccounts[existingIdx];
-          const txNet = getCompletedTxNetForAcc(ex.id);
           nextAccounts[existingIdx] = {
             ...ex,
             name: ex.name.length > 26 ? pAcc.name : ex.name,
             pluggyId: pAcc.pluggyId,
-            initialBalance: Math.round((pAcc.balance - txNet) * 100) / 100,
           };
           pluggyAccIdToVioraAccId.set(pAcc.pluggyId, ex.id);
+          officialBalancesByAccId.set(ex.id, pAcc.balance);
           updatedAccounts += 1;
         } else {
           const newAcc: BankAccount = {
@@ -1155,6 +1339,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
           };
           nextAccounts.push(newAcc);
           pluggyAccIdToVioraAccId.set(pAcc.pluggyId, newAcc.id);
+          officialBalancesByAccId.set(newAcc.id, pAcc.balance);
           addedAccounts += 1;
         }
       }
@@ -1285,42 +1470,89 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
               }
             : undefined;
 
-        if (sendToReview) {
-          queuedForReview.push({
-            pluggyId: pTx.pluggyId,
-            description: pTx.description,
-            amount: Math.round(pTx.amount * 100) / 100,
-            type: pTx.type,
-            categoryId: inferPluggyCategory(pTx.type, pTx.description, pTx.categoryHint),
-            date: pTx.date,
-            status,
-            paymentMethod: pm,
-            accountId: linkedAccId,
-            cardId: linkedCardId,
-            bankName: pTx.bankName,
-            merchant: pTx.merchant,
-            installment: instObj,
-          });
-        } else {
-          newTxs.push({
-            id: generateId('tx'),
-            description: pTx.description,
-            amount: Math.round(pTx.amount * 100) / 100,
-            type: pTx.type,
-            categoryId: inferPluggyCategory(pTx.type, pTx.description, pTx.categoryHint),
-            date: pTx.date,
-            status,
-            paymentMethod: pm,
-            accountId: linkedAccId,
-            cardId: linkedCardId,
-            merchant: pTx.merchant,
-            tags: ['open_finance', pTag],
-            notes: `Sincronizado via Open Finance (${pTx.bankName})`,
-            installment: instObj,
-            createdAt: nowIso,
-          });
+        const normDesc = normText(pTx.description);
+        const isInvestmentRedemption =
+          !pTx.isCreditCard &&
+          pTx.type === 'income' &&
+          /resgate|caixinha|rdb|cdb|aplicacaoresg/.test(normDesc) &&
+          !/rendimento|dividendo|juros/.test(normDesc);
+        const isInvestmentDeposit =
+          !pTx.isCreditCard &&
+          pTx.type === 'expense' &&
+          /aplicacao|caixinha|rdb|cdb|guardardinheiro|investimento/.test(normDesc);
+
+        let resolvedType: Transaction['type'] = pTx.type;
+        let resolvedCategoryId = inferPluggyCategory(
+          pTx.type,
+          pTx.description,
+          pTx.categoryHint,
+          pTx.merchant,
+          prev.savedPlaces ?? [],
+          prev.transactions
+        );
+        let txAccountId: string | undefined = linkedAccId;
+        let txToAccountId: string | undefined = undefined;
+        let txCardId = linkedCardId;
+        const extraTags: string[] = [];
+
+        if (isBankInvoicePaymentDesc) {
+          resolvedType = 'invoice_payment';
+          resolvedCategoryId = 'cat_outros';
+          extraTags.push('fatura');
+          // Link to same-bank card when possible
+          const bankCard = nextCards.find(
+            (c) => c.linkedAccountId === linkedAccId || c.institution === pTx.institution
+          );
+          if (bankCard) txCardId = bankCard.id;
+        } else if (isInvestmentRedemption) {
+          resolvedType = 'transfer';
+          resolvedCategoryId = 'cat_outros';
+          txAccountId = undefined;
+          txToAccountId = linkedAccId;
+          extraTags.push('resgate', 'investimento');
+        } else if (isInvestmentDeposit) {
+          resolvedType = 'transfer';
+          resolvedCategoryId = 'cat_outros';
+          extraTags.push('aporte', 'investimento');
         }
+
+        // Insert directly into transactions (auto-categorized) with needsReview flag so it immediately appears
+        // in Dashboard, Movimentações, and Faturas while awaiting 1-click user confirmation
+        newTxs.push({
+          id: generateId('tx'),
+          description: pTx.description,
+          amount: Math.round(pTx.amount * 100) / 100,
+          type: resolvedType,
+          categoryId: resolvedCategoryId,
+          date: pTx.date,
+          status,
+          paymentMethod: pm,
+          accountId: txAccountId,
+          toAccountId: txToAccountId,
+          cardId: txCardId,
+          merchant: pTx.merchant,
+          tags: Array.from(new Set(['open_finance', pTag, ...extraTags])),
+          notes: `Sincronizado via Open Finance (${pTx.bankName})`,
+          installment: instObj,
+          source: 'open_finance',
+          needsReview: sendToReview,
+          createdAt: nowIso,
+        });
         addedTransactions += 1;
+      }
+
+      const mergedTransactions = [...newTxs, ...prev.transactions];
+
+      // Reconcile each Open Finance bank account's initialBalance AFTER merging new transactions
+      // so displayed balance ALWAYS matches the official bank balance with zero double-subtraction!
+      for (let i = 0; i < nextAccounts.length; i++) {
+        const officialBal = officialBalancesByAccId.get(nextAccounts[i].id);
+        if (officialBal === undefined) continue;
+        const txNet = getCompletedTxNetForAcc(nextAccounts[i].id, mergedTransactions);
+        nextAccounts[i] = {
+          ...nextAccounts[i],
+          initialBalance: Math.round((officialBal - txNet) * 100) / 100,
+        };
       }
 
       // 4. Merge Investments with per-bank reconciliation (zero silent double-counting)
@@ -1542,9 +1774,9 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
       return {
         ...prev,
-        accounts: nextAccounts,
+        accounts: pruneUnusedDefaultAccount(nextAccounts, mergedTransactions),
         cards: nextCards,
-        transactions: [...newTxs, ...prev.transactions],
+        transactions: mergedTransactions,
         investments: nextInvestments,
         pluggyConfig: prev.pluggyConfig
           ? {
@@ -1559,8 +1791,11 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (queuedConflicts.length > 0) {
       setPendingInvestmentConflicts(queuedConflicts);
     }
-    if (queuedForReview.length > 0) {
-      setPendingPluggyReview(queuedForReview);
+    if (addedTransactions > 0) {
+      showToast(
+        `${addedTransactions} movimentação(ões) do Open Finance importada(s) com categoria automática — confirme quando quiser.`,
+        true
+      );
     } else if (queuedConflicts.length === 0) {
       showToast(
         `Open Finance sincronizado: contas e ${syncedInvestments} investimento(s) atualizados.`,
@@ -1576,6 +1811,127 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       skippedDuplicates,
       syncedInvestments,
     };
+  };
+
+  const unreviewedOpenFinanceTxs = useMemo(
+    () => data.transactions.filter((t) => Boolean(t.needsReview)),
+    [data.transactions]
+  );
+
+  const confirmOpenFinanceTx = (
+    txId: string,
+    patch?: Partial<Pick<Transaction, 'description' | 'categoryId' | 'type' | 'notes'>>,
+    options?: { learnRule?: boolean }
+  ) => {
+    const learn = options?.learnRule !== false;
+    setData((prev) => {
+      const target = prev.transactions.find((t) => t.id === txId);
+      if (!target) return prev;
+      const nextCatId = patch?.categoryId ?? target.categoryId;
+      const nextDesc = patch?.description !== undefined ? patch.description.trim() || target.description : target.description;
+      const nextType = patch?.type ?? target.type;
+      const updatedTxs = prev.transactions.map((t) =>
+        t.id === txId
+          ? {
+              ...t,
+              ...patch,
+              description: nextDesc,
+              categoryId: nextCatId,
+              type: nextType,
+              needsReview: false,
+            }
+          : t
+      );
+
+      // Learn merchant/description -> category preference when category was edited
+      let nextPlaces = prev.savedPlaces ?? [];
+      if (learn && (nextType === 'expense' || nextType === 'income')) {
+        const placeName = (target.merchant || nextDesc).trim();
+        if (placeName.length >= 3 && placeName.length <= 42) {
+          const existingIdx = nextPlaces.findIndex(
+            (p) => p.name.toLowerCase() === placeName.toLowerCase()
+          );
+          if (existingIdx >= 0) {
+            nextPlaces = nextPlaces.map((p, idx) =>
+              idx === existingIdx ? { ...p, defaultCategoryId: nextCatId } : p
+            );
+          } else if (patch?.categoryId && patch.categoryId !== target.categoryId) {
+            nextPlaces = [
+              { id: generateId('plc'), name: placeName, defaultCategoryId: nextCatId },
+              ...nextPlaces,
+            ];
+          }
+        }
+      }
+
+      return {
+        ...prev,
+        transactions: updatedTxs,
+        savedPlaces: nextPlaces,
+      };
+    });
+  };
+
+  const confirmAllOpenFinanceTxs = () => {
+    const count = data.transactions.filter((t) => t.needsReview).length;
+    if (count === 0) return;
+    setData((prev) => ({
+      ...prev,
+      transactions: prev.transactions.map((t) => (t.needsReview ? { ...t, needsReview: false } : t)),
+    }));
+    setReviewModalOpen(false);
+    showToast(`${count} lançamento(s) do Open Finance confirmado(s).`);
+  };
+
+  const linkOpenFinanceTxToManual = (openFinanceTxId: string, manualTxId: string) => {
+    setData((prev) => {
+      const ofTx = prev.transactions.find((t) => t.id === openFinanceTxId);
+      const manualTx = prev.transactions.find((t) => t.id === manualTxId);
+      if (!ofTx || !manualTx || openFinanceTxId === manualTxId) return prev;
+      pushUndo(prev.transactions);
+
+      const pluggyTag = (ofTx.tags ?? []).find((tag) => tag.startsWith('pluggy:'));
+      const nextTxs = prev.transactions
+        .filter((t) => t.id !== openFinanceTxId)
+        .map((t) => {
+          if (t.id !== manualTxId) return t;
+          const nextTags = Array.from(
+            new Set([...(t.tags ?? []), 'open_finance', ...(pluggyTag ? [pluggyTag] : [])])
+          );
+          return {
+            ...t,
+            tags: nextTags,
+            cardId: ofTx.cardId ?? t.cardId,
+            accountId: ofTx.accountId ?? t.accountId,
+            paymentMethod: ofTx.cardId && ofTx.paymentMethod === 'credit' ? 'credit' : t.paymentMethod,
+            needsReview: false,
+          };
+        });
+
+      return { ...prev, transactions: nextTxs };
+    });
+    showToast('Lançamento vinculado ao registro manual sem duplicar.', true);
+  };
+
+  const dismissOpenFinanceTx = (txId: string) => {
+    setData((prev) => {
+      const target = prev.transactions.find((t) => t.id === txId);
+      if (!target) return prev;
+      pushUndo(prev.transactions);
+      const pluggyTag = (target.tags ?? []).find((tag) => tag.startsWith('pluggy:'));
+      const pluggyId = pluggyTag ? pluggyTag.replace('pluggy:', '') : undefined;
+      const mergedDismissed = pluggyId
+        ? Array.from(new Set([...(prev.pluggyConfig?.dismissedPluggyIds ?? []), pluggyId])).slice(-500)
+        : prev.pluggyConfig?.dismissedPluggyIds;
+      return {
+        ...prev,
+        transactions: prev.transactions.filter((t) => t.id !== txId),
+        pluggyConfig: prev.pluggyConfig
+          ? { ...prev.pluggyConfig, dismissedPluggyIds: mergedDismissed }
+          : undefined,
+      };
+    });
+    showToast('Lançamento ignorado e removido.', true);
   };
 
   const confirmPluggyReview = (
@@ -1927,15 +2283,16 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         id: generateId('tx'),
         description: customDesc || `Resgate — ${asset.ticker}`,
         amount: cleanAmount,
-        type: 'income',
-        categoryId: 'cat_rec_passiva',
+        type: 'transfer',
+        categoryId: 'cat_outros',
         subcategory: 'Resgate de Investimentos',
         date: movement.date,
         status: 'completed',
         paymentMethod: 'transfer',
-        accountId: syncAccId,
+        accountId: undefined,
+        toAccountId: syncAccId,
         tags: ['resgate', 'investimento'],
-        notes: movement.note || `Saída de ${asset.ticker}`,
+        notes: movement.note || `Resgate de ${asset.ticker} para conta`,
         createdAt: new Date().toISOString(),
       };
     } else if (syncAccId && movement.type === 'aporte') {
@@ -2521,17 +2878,18 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       id: generateId('tx'),
       description: `Resgate — ${asset.ticker}`,
       amount: Math.round(actualRedeem * 100) / 100,
-      type: 'income',
-      categoryId: 'cat_rec_passiva',
+      type: 'transfer',
+      categoryId: 'cat_outros',
       subcategory: 'Resgate de Investimentos',
       date: new Date().toISOString().slice(0, 10),
       status: 'completed',
       paymentMethod: 'transfer',
-      accountId: targetAccountId || data.accounts[0]?.id,
+      accountId: undefined,
+      toAccountId: targetAccountId || data.accounts[0]?.id,
       tags: ['resgate', 'investimento'],
       notes: isFullRedeem
-        ? `Resgate total de ${asset.ticker}`
-        : `Resgate parcial de ${asset.ticker}`,
+        ? `Resgate total de ${asset.ticker} para conta`
+        : `Resgate parcial de ${asset.ticker} para conta`,
       createdAt: new Date().toISOString(),
     };
 
@@ -2688,6 +3046,42 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
 
     const partialPaid = data.transactions
+      .filter((t) => {
+        if (t.type !== 'invoice_payment' || t.status !== 'completed' || t.cardId !== cardId) {
+          return false;
+        }
+        if (!t.tags.includes('fatura_parcial')) return false;
+        const ymTag = t.tags.find((tag) => tag.startsWith('fatura_ym:'));
+        return !ymTag || ymTag === `fatura_ym:${currentDueYM}`;
+      })
+      .reduce((sum, t) => sum + t.amount, 0);
+
+    return Math.max(0, Math.round((pendingTotal - partialPaid) * 100) / 100);
+  };
+
+  // Real credit card limit committed across ALL pending purchases & future installments (minus active partial payments)
+  const getCardCommittedLimit = (cardId: string): number => {
+    const card = data.cards.find((c) => c.id === cardId);
+    const isCreditCard = card?.kind === 'credit';
+    let totalPending = 0;
+
+    for (const t of data.transactions) {
+      if (t.type !== 'expense') continue;
+      if (t.paymentSplits && t.paymentSplits.length > 0) {
+        for (const sp of t.paymentSplits) {
+          if (sp.method === 'credit' && sp.cardId === cardId && (sp.status ?? t.status) === 'pending') {
+            totalPending += sp.amount;
+          }
+        }
+        continue;
+      }
+      if (t.cardId !== cardId || t.status !== 'pending') continue;
+      if (t.paymentMethod === 'debit' && !isCreditCard) continue;
+      if (!(t.paymentMethod === 'credit' || isCreditCard)) continue;
+      totalPending += t.amount;
+    }
+
+    const partialPaid = data.transactions
       .filter(
         (t) =>
           t.type === 'invoice_payment' &&
@@ -2697,10 +3091,10 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       )
       .reduce((sum, t) => sum + t.amount, 0);
 
-    return Math.max(0, Math.round((pendingTotal - partialPaid) * 100) / 100);
+    return Math.max(0, Math.round((totalPending - partialPaid) * 100) / 100);
   };
 
-  const getCardNextInvoices = (cardId: string) => {
+  const getCardNextInvoices = (cardId: string, monthsCount = 4) => {
     const monthsPt = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
     const todayISO = new Date().toISOString().slice(0, 10);
     const card = data.cards.find((c) => c.id === cardId);
@@ -2710,8 +3104,9 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       : todayISO;
     const [baseY, baseM] = baseDueISO.split('-').map(Number);
 
-      const list: Array<{ monthLabel: string; amount: number }> = [];
-    for (let i = 0; i < 4; i++) {
+    const safeCount = Math.max(1, Math.min(12, monthsCount));
+    const list: Array<{ monthLabel: string; amount: number }> = [];
+    for (let i = 0; i < safeCount; i++) {
       const target = new Date(baseY, baseM - 1 + i, 1);
       const targetYM = `${target.getFullYear()}-${String(target.getMonth() + 1).padStart(2, '0')}`;
 
@@ -2738,18 +3133,17 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         pendingTotal += t.amount;
       }
 
-      if (i === 0) {
-        const partialPaid = data.transactions
-          .filter(
-            (t) =>
-              t.type === 'invoice_payment' &&
-              t.status === 'completed' &&
-              t.cardId === cardId &&
-              t.tags.includes('fatura_parcial')
-          )
-          .reduce((sum, t) => sum + t.amount, 0);
-        pendingTotal = Math.max(0, pendingTotal - partialPaid);
-      }
+      const partialPaid = data.transactions
+        .filter((t) => {
+          if (t.type !== 'invoice_payment' || t.status !== 'completed' || t.cardId !== cardId) {
+            return false;
+          }
+          if (!t.tags.includes('fatura_parcial')) return false;
+          const ymTag = t.tags.find((tag) => tag.startsWith('fatura_ym:'));
+          return ymTag ? ymTag === `fatura_ym:${targetYM}` : i === 0;
+        })
+        .reduce((sum, t) => sum + t.amount, 0);
+      pendingTotal = Math.max(0, pendingTotal - partialPaid);
 
       list.push({
         monthLabel: `${monthsPt[target.getMonth()]}/${String(target.getFullYear()).slice(-2)}`,
@@ -2794,11 +3188,14 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         addTransaction,
         addTransactionsBatch,
         updateTransaction,
+        updateTransactionsBatch,
         deleteTransaction,
+        deleteTransactionsBatch,
         duplicateTransaction,
         toggleTransactionStatus,
         payCardInvoice,
         addAccount,
+        updateAccount,
         deleteAccount,
         reconcileAccountBalance,
         addCard,
@@ -2816,6 +3213,8 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setSavingsTargetPct,
         monthlyBudgetOverride: data.monthlyBudgetOverride,
         setMonthlyBudgetOverride,
+        budgetMode,
+        setBudgetMode,
         investments,
         addInvestment,
         updateInvestmentPrice,
@@ -2842,6 +3241,15 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         deleteSavedPlace,
         pluggyConfig: data.pluggyConfig,
         setPluggyConfig,
+        openFinanceModalOpen,
+        setOpenFinanceModalOpen,
+        reviewModalOpen,
+        setReviewModalOpen,
+        unreviewedOpenFinanceTxs,
+        confirmOpenFinanceTx,
+        confirmAllOpenFinanceTxs,
+        linkOpenFinanceTxToManual,
+        dismissOpenFinanceTx,
         applyPluggySync,
         pendingPluggyReview,
         confirmPluggyReview,
@@ -2861,6 +3269,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         undoLastAction,
         getAccountBalance,
         getCardCurrentInvoice,
+        getCardCommittedLimit,
         getCardNextInvoices,
         totalAvailableBalance,
       }}

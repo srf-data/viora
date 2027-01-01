@@ -318,16 +318,20 @@ export function exportVioraPdfReport({
       <div class="hero-ring-3"></div>
       <div class="brand">
         <div class="brand-logo-wrap">
-          <svg width="36" height="36" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <svg width="36" height="36" viewBox="605 186 344 344" fill="none" xmlns="http://www.w3.org/2000/svg">
             <defs>
-              <linearGradient id="vioraPdfGrad" x1="12" y1="14" x2="48" y2="52" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stop-color="#9B6DFF" />
-                <stop offset="55%" stop-color="#7C3AED" />
-                <stop offset="100%" stop-color="#5B21B6" />
+              <linearGradient id="vioraPdfBack" x1="0" y1="0" x2="0.35" y2="1">
+                <stop stop-color="#8050f5" />
+                <stop offset="1" stop-color="#32157e" />
+              </linearGradient>
+              <linearGradient id="vioraPdfFront" x1="0.2" y1="0" x2="0.65" y2="1">
+                <stop stop-color="#c6b0fa" />
+                <stop offset="0.5" stop-color="#9164ef" />
+                <stop offset="1" stop-color="#5428c6" />
               </linearGradient>
             </defs>
-            <path d="M14.5 18.5H23.2L31.4 39.2L40.4 20.8L48.6 16.5L35.4 47.6C34.5 49.6 31.6 49.6 30.7 47.6L14.5 18.5Z" fill="url(#vioraPdfGrad)" />
-            <circle cx="48.5" cy="11.5" r="4.2" fill="#8B5CF6" />
+            <path fill="url(#vioraPdfBack)" d="M 770 383 L 829 278 Q 847 250 878 250 L 929 250 L 832 427 Q 818 451 797 455 L 765 411 Z" />
+            <path fill="url(#vioraPdfFront)" d="M 625 275 L 678 275 Q 713 275 731 307 L 798 424 Q 813 449 832 427 Q 812 466 772 466 Q 734 466 712 432 Z" />
           </svg>
         </div>
         <div class="brand-divider"></div>

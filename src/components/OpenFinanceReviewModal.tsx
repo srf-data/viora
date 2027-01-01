@@ -1,8 +1,17 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { CheckCircle2, CreditCard, Landmark, Link2, Sparkles, Unlink, X } from 'lucide-react';
+import {
+  Check,
+  CheckCircle2,
+  CreditCard,
+  Landmark,
+  Link2,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { useFinance } from '../store/financeStore';
-import { PendingOpenFinanceTx } from '../types/finance';
+import { Transaction } from '../types/finance';
 import { VioraSelect } from './ui/VioraSelect';
 import { formatBRL, formatDateBR } from '../utils/formatters';
 
@@ -15,9 +24,17 @@ const METHOD_BADGE: Record<string, string> = {
   cash: 'Dinheiro',
 };
 
-type ReviewRow = PendingOpenFinanceTx & {
-  checked: boolean;
-  linkToTxId?: string;
+const TYPE_OPTIONS = [
+  { value: 'expense', label: 'Despesa' },
+  { value: 'income', label: 'Receita' },
+  { value: 'transfer', label: 'Transferência' },
+  { value: 'invoice_payment', label: 'Pag. Fatura' },
+];
+
+type DraftEdit = {
+  description: string;
+  categoryId: string;
+  type: Transaction['type'];
   showLinkPicker?: boolean;
 };
 
@@ -29,96 +46,117 @@ function daysBetweenISO(a: string, b: string): number {
 
 export const OpenFinanceReviewModal: React.FC = () => {
   const {
-    pendingPluggyReview,
-    confirmPluggyReview,
-    clearPluggyReview,
+    reviewModalOpen,
+    setReviewModalOpen,
+    unreviewedOpenFinanceTxs,
+    confirmOpenFinanceTx,
+    confirmAllOpenFinanceTxs,
+    linkOpenFinanceTxToManual,
+    dismissOpenFinanceTx,
     transactions,
     categories,
     cards,
+    accounts,
     privacyMode,
   } = useFinance();
 
-  const [rows, setRows] = useState<ReviewRow[]>([]);
+  const [drafts, setDrafts] = useState<Record<string, DraftEdit>>({});
 
-  // Existing unlinked manual transactions eligible to be linked without duplicating
+  // Existing manual/confirmed transactions eligible to be linked without duplicating
   const manualCandidates = useMemo(
     () =>
       transactions.filter(
         (t) =>
-          (t.type === 'expense' || t.type === 'income') &&
+          !t.needsReview &&
+          t.source !== 'open_finance' &&
           !(t.tags ?? []).some((tag) => tag.startsWith('pluggy:'))
       ),
     [transactions]
   );
 
   useEffect(() => {
-    if (pendingPluggyReview.length > 0) {
-      setRows(pendingPluggyReview.map((tx) => ({ ...tx, checked: true })));
-    } else {
-      setRows([]);
-    }
-  }, [pendingPluggyReview]);
+    if (!reviewModalOpen) return;
+    setDrafts((prev) => {
+      const next: Record<string, DraftEdit> = {};
+      for (const tx of unreviewedOpenFinanceTxs) {
+        next[tx.id] = prev[tx.id] ?? {
+          description: tx.description,
+          categoryId: tx.categoryId,
+          type: tx.type,
+        };
+      }
+      return next;
+    });
+  }, [reviewModalOpen, unreviewedOpenFinanceTxs]);
 
   useEffect(() => {
-    if (rows.length === 0) return;
+    if (!reviewModalOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') clearPluggyReview();
+      if (e.key === 'Escape') setReviewModalOpen(false);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [rows.length, clearPluggyReview]);
+  }, [reviewModalOpen, setReviewModalOpen]);
 
-  if (rows.length === 0) return null;
+  // Auto-close if user confirmed/dismissed the last item
+  useEffect(() => {
+    if (reviewModalOpen && unreviewedOpenFinanceTxs.length === 0) {
+      setReviewModalOpen(false);
+    }
+  }, [reviewModalOpen, unreviewedOpenFinanceTxs.length, setReviewModalOpen]);
 
-  const linkedCount = rows.filter((r) => r.checked && r.linkToTxId).length;
-  const newCount = rows.filter((r) => r.checked && !r.linkToTxId).length;
-  const selectedCount = linkedCount + newCount;
-  const allChecked = selectedCount === rows.length;
+  if (!reviewModalOpen || unreviewedOpenFinanceTxs.length === 0) return null;
 
-  const toggleAll = () => {
-    setRows((prev) => prev.map((r) => ({ ...r, checked: !allChecked })));
+  const updateDraft = (txId: string, patch: Partial<DraftEdit>) => {
+    setDrafts((prev) => {
+      const cur = prev[txId];
+      if (!cur) return prev;
+      return { ...prev, [txId]: { ...cur, ...patch } };
+    });
   };
 
-  const updateRow = (pluggyId: string, patch: Partial<ReviewRow>) => {
-    setRows((prev) => prev.map((r) => (r.pluggyId === pluggyId ? { ...r, ...patch } : r)));
+  const handleConfirmSingle = (tx: Transaction) => {
+    const d = drafts[tx.id];
+    confirmOpenFinanceTx(
+      tx.id,
+      d
+        ? {
+            description: d.description,
+            categoryId: d.categoryId,
+            type: d.type,
+          }
+        : undefined,
+      { learnRule: true }
+    );
   };
 
-  const handleConfirm = () => {
-    const selected: PendingOpenFinanceTx[] = [];
-    const links: Array<{
-      pluggyId: string;
-      existingTxId: string;
-      cardId?: string;
-      accountId?: string;
-      paymentMethod?: PendingOpenFinanceTx['paymentMethod'];
-    }> = [];
-
-    for (const r of rows) {
-      if (!r.checked) continue;
-      if (r.linkToTxId) {
-        links.push({
-          pluggyId: r.pluggyId,
-          existingTxId: r.linkToTxId,
-          cardId: r.cardId,
-          accountId: r.accountId,
-          paymentMethod: r.paymentMethod,
-        });
-      } else {
-        const { checked: _c, linkToTxId: _l, showLinkPicker: _p, ...tx } = r;
-        selected.push(tx);
+  const handleConfirmAllWithEdits = () => {
+    for (const tx of unreviewedOpenFinanceTxs) {
+      const d = drafts[tx.id];
+      if (
+        d &&
+        (d.description !== tx.description ||
+          d.categoryId !== tx.categoryId ||
+          d.type !== tx.type)
+      ) {
+        confirmOpenFinanceTx(
+          tx.id,
+          {
+            description: d.description,
+            categoryId: d.categoryId,
+            type: d.type,
+          },
+          { learnRule: true }
+        );
       }
     }
-
-    const dismissedIds = rows.filter((r) => !r.checked).map((r) => r.pluggyId);
-    confirmPluggyReview(selected, dismissedIds, links);
+    confirmAllOpenFinanceTxs();
   };
-
-  const alreadyLinkedTxIds = new Set(rows.map((r) => r.linkToTxId).filter(Boolean) as string[]);
 
   return createPortal(
     <div
       className="fixed inset-0 z-[140] flex items-center justify-center p-2.5 sm:p-4 bg-black/65 backdrop-blur-sm animate-fade-in"
-      onClick={clearPluggyReview}
+      onClick={() => setReviewModalOpen(false)}
     >
       <div
         onClick={(e) => e.stopPropagation()}
@@ -139,17 +177,17 @@ export const OpenFinanceReviewModal: React.FC = () => {
             </div>
             <div className="min-w-0">
               <h3 className="font-display text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
-                Novos lançamentos do Open Finance ({rows.length})
+                Confirmar lançamentos do Open Finance ({unreviewedOpenFinanceTxs.length})
               </h3>
               <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                Escolha a categoria ou clique em <strong>Vincular</strong> para associar a uma movimentação já cadastrada sem duplicar valores.
+                Estes lançamentos <strong>já aparecem</strong> no seu saldo e faturas com categoria sugerida automaticamente. Confirme ou ajuste o que precisar.
               </p>
             </div>
           </div>
 
           <button
             type="button"
-            onClick={clearPluggyReview}
+            onClick={() => setReviewModalOpen(false)}
             className="p-1.5 rounded-lg hover:bg-[var(--bg-muted)] cursor-pointer shrink-0"
             style={{ color: 'var(--text-muted)' }}
           >
@@ -157,202 +195,222 @@ export const OpenFinanceReviewModal: React.FC = () => {
           </button>
         </div>
 
-        {/* Select-all strip */}
+        {/* Info strip */}
         <div
           className="px-4 sm:px-6 py-2 border-b flex flex-wrap items-center justify-between gap-2 text-[11px] shrink-0"
           style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-muted)' }}
         >
-          <label className="flex items-center gap-2 cursor-pointer font-medium">
-            <input
-              type="checkbox"
-              checked={allChecked}
-              onChange={toggleAll}
-              className="accent-violet-500 rounded cursor-pointer"
-            />
-            <span>
-              {allChecked ? 'Desmarcar todos' : 'Selecionar todos'} ({selectedCount} de {rows.length})
-            </span>
-          </label>
+          <span style={{ color: 'var(--text-secondary)' }}>
+            Ao corrigir uma categoria, a Viora <strong>aprende</strong> para as próximas compras no mesmo local.
+          </span>
           <span style={{ color: 'var(--text-muted)' }}>
-            Itens desmarcados não voltarão a aparecer
+            Se você fechar, eles continuam salvos no sino
           </span>
         </div>
 
         {/* Rows list */}
         <div className="p-3 sm:p-4 overflow-y-auto space-y-2.5 flex-1">
-          {rows.map((row) => {
-            const card = row.cardId ? cards.find((c) => c.id === row.cardId) : undefined;
+          {unreviewedOpenFinanceTxs.map((tx) => {
+            const draft = drafts[tx.id] ?? {
+              description: tx.description,
+              categoryId: tx.categoryId,
+              type: tx.type,
+            };
+            const card = tx.cardId ? cards.find((c) => c.id === tx.cardId) : undefined;
+            const acc = tx.accountId
+              ? accounts.find((a) => a.id === tx.accountId)
+              : tx.toAccountId
+              ? accounts.find((a) => a.id === tx.toAccountId)
+              : undefined;
+
+            const showCategoryPicker = draft.type === 'expense' || draft.type === 'income';
             const catOptions = categories
-              .filter((c) => c.type === row.type)
+              .filter((c) => c.type === (draft.type === 'income' ? 'income' : 'expense'))
               .map((c) => ({ value: c.id, label: c.name, colorDot: c.color }));
 
-            // Nearby unlinked manual transactions of same type (±35 days), sorted by closest amount & date
+            // Nearby unlinked manual transactions (±30 days) for 1-click deduplication
             const matchingList = manualCandidates
-              .filter(
-                (t) =>
-                  t.type === row.type &&
-                  daysBetweenISO(t.date, row.date) <= 35 &&
-                  (!alreadyLinkedTxIds.has(t.id) || row.linkToTxId === t.id)
-              )
+              .filter((m) => daysBetweenISO(m.date, tx.date) <= 30)
               .sort((a, b) => {
-                const diffA = Math.abs(a.amount - row.amount);
-                const diffB = Math.abs(b.amount - row.amount);
+                const diffA = Math.abs(a.amount - tx.amount);
+                const diffB = Math.abs(b.amount - tx.amount);
                 if (Math.abs(diffA - diffB) > 0.05) return diffA - diffB;
-                return daysBetweenISO(a.date, row.date) - daysBetweenISO(b.date, row.date);
+                return daysBetweenISO(a.date, tx.date) - daysBetweenISO(b.date, tx.date);
               })
-              .slice(0, 20);
+              .slice(0, 15);
 
             const suggestedMatch = matchingList.find(
-              (t) => Math.abs(t.amount - row.amount) <= 0.1 && daysBetweenISO(t.date, row.date) <= 10
+              (m) =>
+                m.type === tx.type &&
+                Math.abs(m.amount - tx.amount) <= 0.1 &&
+                daysBetweenISO(m.date, tx.date) <= 10
             );
-            const linkedTx = row.linkToTxId
-              ? transactions.find((t) => t.id === row.linkToTxId)
-              : undefined;
 
             return (
               <div
-                key={row.pluggyId}
-                className="p-3 rounded-2xl border space-y-2.5 transition-opacity"
+                key={tx.id}
+                className="p-3 rounded-2xl border space-y-2.5"
                 style={{
                   backgroundColor: 'var(--bg-card-elevated)',
-                  borderColor: linkedTx
-                    ? 'rgba(16,185,129,0.45)'
-                    : row.checked
-                    ? 'var(--border-subtle)'
-                    : 'transparent',
-                  opacity: row.checked ? 1 : 0.5,
+                  borderColor: 'var(--border-subtle)',
                 }}
               >
                 <div className="flex flex-col sm:flex-row sm:items-center gap-3">
-                  <div className="flex items-start gap-2.5 flex-1 min-w-0">
+                  <div className="flex-1 min-w-0 space-y-1.5">
                     <input
-                      type="checkbox"
-                      checked={row.checked}
-                      onChange={(e) => updateRow(row.pluggyId, { checked: e.target.checked })}
-                      className="mt-1.5 accent-violet-500 rounded cursor-pointer shrink-0"
+                      type="text"
+                      value={draft.description}
+                      onChange={(e) => updateDraft(tx.id, { description: e.target.value })}
+                      className="viora-input w-full px-2.5 py-1 text-xs font-medium"
                     />
-                    <div className="flex-1 min-w-0 space-y-1.5">
-                      <input
-                        type="text"
-                        value={row.description}
-                        disabled={Boolean(linkedTx)}
-                        onChange={(e) => updateRow(row.pluggyId, { description: e.target.value })}
-                        className="viora-input w-full px-2.5 py-1 text-xs font-medium disabled:opacity-70"
-                      />
-                      <div className="flex flex-wrap items-center gap-1.5 text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
-                        <span className="tabular-nums font-medium">{formatDateBR(row.date)}</span>
-                        <span>·</span>
-                        <span
-                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-semibold"
-                          style={{
-                            backgroundColor:
-                              row.paymentMethod === 'credit'
-                                ? 'var(--accent-soft)'
-                                : 'var(--bg-muted)',
-                            color:
-                              row.paymentMethod === 'credit'
-                                ? 'var(--accent-secondary)'
-                                : 'var(--text-secondary)',
-                          }}
-                        >
-                          {row.paymentMethod === 'credit' ? <CreditCard size={10} /> : <Landmark size={10} />}
-                          {METHOD_BADGE[row.paymentMethod] || row.paymentMethod}
-                          {card ? ` (${card.name})` : ` (${row.bankName})`}
+                    <div
+                      className="flex flex-wrap items-center gap-1.5 text-[10.5px]"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      <span className="tabular-nums font-medium">{formatDateBR(tx.date)}</span>
+                      <span>·</span>
+                      <span
+                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-semibold"
+                        style={{
+                          backgroundColor:
+                            tx.paymentMethod === 'credit'
+                              ? 'var(--accent-soft)'
+                              : 'var(--bg-muted)',
+                          color:
+                            tx.paymentMethod === 'credit'
+                              ? 'var(--accent-secondary)'
+                              : 'var(--text-secondary)',
+                        }}
+                      >
+                        {tx.paymentMethod === 'credit' ? (
+                          <CreditCard size={10} />
+                        ) : (
+                          <Landmark size={10} />
+                        )}
+                        {METHOD_BADGE[tx.paymentMethod] || tx.paymentMethod}
+                        {card ? ` (${card.name})` : acc ? ` (${acc.name})` : ''}
+                      </span>
+                      {tx.installment && (
+                        <span className="px-1.5 py-0.5 rounded bg-[var(--bg-muted)]">
+                          {tx.installment.current}/{tx.installment.total}
                         </span>
-                        {row.installment && (
-                          <span className="px-1.5 py-0.5 rounded bg-[var(--bg-muted)]">
-                            {row.installment.current}/{row.installment.total}
-                          </span>
-                        )}
-                        {matchingList.length > 0 && !linkedTx && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              updateRow(row.pluggyId, { showLinkPicker: !row.showLinkPicker })
-                            }
-                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-semibold hover:underline cursor-pointer"
-                            style={{
-                              backgroundColor: 'var(--bg-muted)',
-                              color: 'var(--accent-secondary)',
-                            }}
-                            title="Vincular a uma movimentação já cadastrada sem duplicar"
-                          >
-                            <Link2 size={10} /> Vincular existente
-                          </button>
-                        )}
-                      </div>
+                      )}
+                      {matchingList.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateDraft(tx.id, { showLinkPicker: !draft.showLinkPicker })
+                          }
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-semibold hover:underline cursor-pointer"
+                          style={{
+                            backgroundColor: 'var(--bg-muted)',
+                            color: 'var(--accent-secondary)',
+                          }}
+                          title="Vincular a um lançamento manual já cadastrado sem duplicar"
+                        >
+                          <Link2 size={10} /> Vincular manual
+                        </button>
+                      )}
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0 pl-6 sm:pl-0">
-                    {!linkedTx && (
-                      <div className="flex-1 sm:flex-none sm:w-40 min-w-0">
+                  <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 shrink-0">
+                    <div className="w-28 min-w-0">
+                      <VioraSelect
+                        compact
+                        value={draft.type}
+                        onChange={(v) => {
+                          const nextType = v as Transaction['type'];
+                          const fallbackCat =
+                            nextType === 'income'
+                              ? 'cat_rec_ativa'
+                              : nextType === 'expense'
+                              ? 'cat_diversos'
+                              : 'cat_outros';
+                          updateDraft(tx.id, {
+                            type: nextType,
+                            categoryId:
+                              categories.some(
+                                (c) =>
+                                  c.id === draft.categoryId &&
+                                  c.type === (nextType === 'income' ? 'income' : 'expense')
+                              )
+                                ? draft.categoryId
+                                : fallbackCat,
+                          });
+                        }}
+                        options={TYPE_OPTIONS}
+                      />
+                    </div>
+
+                    {showCategoryPicker && (
+                      <div className="w-36 sm:w-40 min-w-0">
                         <VioraSelect
                           compact
-                          value={row.categoryId}
-                          onChange={(v) => updateRow(row.pluggyId, { categoryId: v })}
+                          value={draft.categoryId}
+                          onChange={(v) => updateDraft(tx.id, { categoryId: v })}
                           options={catOptions}
                         />
                       </div>
                     )}
+
                     <div
-                      className="text-xs font-bold tabular-nums shrink-0 text-right"
-                      style={{ color: row.type === 'income' ? 'var(--income)' : 'var(--text-primary)' }}
+                      className="text-xs font-bold tabular-nums shrink-0 text-right min-w-[76px]"
+                      style={{
+                        color:
+                          draft.type === 'income'
+                            ? 'var(--income)'
+                            : draft.type === 'expense'
+                            ? 'var(--text-primary)'
+                            : 'var(--accent-secondary)',
+                      }}
                     >
-                      {row.type === 'income' ? '+' : '−'} {formatBRL(row.amount, privacyMode)}
+                      {draft.type === 'income' ? '+' : draft.type === 'expense' ? '−' : ''}{' '}
+                      {formatBRL(tx.amount, privacyMode)}
+                    </div>
+
+                    <div className="inline-flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleConfirmSingle(tx)}
+                        title="Confirmar este lançamento"
+                        className="p-1.5 rounded-lg cursor-pointer transition-colors"
+                        style={{
+                          backgroundColor: 'var(--income-soft)',
+                          color: 'var(--income)',
+                        }}
+                      >
+                        <Check size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => dismissOpenFinanceTx(tx.id)}
+                        title="Ignorar e remover este lançamento"
+                        className="p-1.5 rounded-lg hover:bg-[var(--expense-soft)] cursor-pointer transition-colors"
+                        style={{ color: 'var(--text-muted)' }}
+                      >
+                        <Trash2 size={13} />
+                      </button>
                     </div>
                   </div>
                 </div>
 
-                {/* Linked banner */}
-                {linkedTx && (
-                  <div
-                    className="ml-0 sm:ml-6 px-3 py-2 rounded-xl flex items-center justify-between gap-2 text-[11px]"
-                    style={{
-                      backgroundColor: 'rgba(16,185,129,0.12)',
-                      color: '#10b981',
-                    }}
-                  >
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <Link2 size={13} className="shrink-0" />
-                      <span className="truncate">
-                        Será vinculado a <strong>{linkedTx.description}</strong> ({formatDateBR(linkedTx.date)} ·{' '}
-                        {formatBRL(linkedTx.amount, privacyMode)}) — <strong>sem duplicar</strong>
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        updateRow(row.pluggyId, { linkToTxId: undefined, showLinkPicker: false })
-                      }
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10.5px] font-semibold hover:bg-black/10 cursor-pointer shrink-0"
-                    >
-                      <Unlink size={11} /> Desvincular
-                    </button>
-                  </div>
-                )}
-
                 {/* Smart 1-click duplicate suggestion */}
-                {!linkedTx && suggestedMatch && !row.showLinkPicker && (
+                {suggestedMatch && !draft.showLinkPicker && (
                   <div
-                    className="ml-0 sm:ml-6 px-3 py-1.5 rounded-xl flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                    className="px-3 py-1.5 rounded-xl flex flex-wrap items-center justify-between gap-2 text-[11px]"
                     style={{
                       backgroundColor: 'var(--warning-soft)',
                       color: 'var(--warning)',
                     }}
                   >
                     <span className="truncate">
-                      Possível duplicata: <strong>{suggestedMatch.description}</strong> ({formatDateBR(suggestedMatch.date)})
+                      Possível duplicata manual: <strong>{suggestedMatch.description}</strong> (
+                      {formatDateBR(suggestedMatch.date)})
                     </span>
                     <button
                       type="button"
-                      onClick={() =>
-                        updateRow(row.pluggyId, {
-                          linkToTxId: suggestedMatch.id,
-                          checked: true,
-                          showLinkPicker: false,
-                        })
-                      }
+                      onClick={() => linkOpenFinanceTxToManual(tx.id, suggestedMatch.id)}
                       className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-[10.5px] font-semibold cursor-pointer shrink-0"
                       style={{
                         backgroundColor: 'var(--bg-card)',
@@ -365,30 +423,26 @@ export const OpenFinanceReviewModal: React.FC = () => {
                 )}
 
                 {/* Manual link picker */}
-                {!linkedTx && row.showLinkPicker && matchingList.length > 0 && (
-                  <div className="ml-0 sm:ml-6 flex items-center gap-2">
+                {draft.showLinkPicker && matchingList.length > 0 && (
+                  <div className="flex items-center gap-2">
                     <div className="flex-1 min-w-0">
                       <VioraSelect
                         compact
                         value=""
-                        placeholder="Escolha a movimentação já cadastrada para vincular..."
-                        onChange={(txId) => {
-                          if (!txId) return;
-                          updateRow(row.pluggyId, {
-                            linkToTxId: txId,
-                            checked: true,
-                            showLinkPicker: false,
-                          });
+                        placeholder="Escolha o lançamento manual para vincular sem duplicar..."
+                        onChange={(manualTxId) => {
+                          if (!manualTxId) return;
+                          linkOpenFinanceTxToManual(tx.id, manualTxId);
                         }}
-                        options={matchingList.map((t) => ({
-                          value: t.id,
-                          label: `${t.description} · ${formatBRL(t.amount, privacyMode)} · ${formatDateBR(t.date)}`,
+                        options={matchingList.map((m) => ({
+                          value: m.id,
+                          label: `${m.description} · ${formatBRL(m.amount, privacyMode)} · ${formatDateBR(m.date)}`,
                         }))}
                       />
                     </div>
                     <button
                       type="button"
-                      onClick={() => updateRow(row.pluggyId, { showLinkPicker: false })}
+                      onClick={() => updateDraft(tx.id, { showLinkPicker: false })}
                       className="p-1.5 rounded-lg hover:bg-[var(--bg-muted)] cursor-pointer shrink-0"
                       style={{ color: 'var(--text-muted)' }}
                     >
@@ -408,7 +462,7 @@ export const OpenFinanceReviewModal: React.FC = () => {
         >
           <button
             type="button"
-            onClick={clearPluggyReview}
+            onClick={() => setReviewModalOpen(false)}
             className="px-3.5 py-2 rounded-xl text-xs font-medium hover:bg-[var(--bg-muted)] cursor-pointer"
             style={{ color: 'var(--text-secondary)' }}
           >
@@ -416,18 +470,12 @@ export const OpenFinanceReviewModal: React.FC = () => {
           </button>
           <button
             type="button"
-            onClick={handleConfirm}
+            onClick={handleConfirmAllWithEdits}
             className="px-4 py-2 rounded-xl text-xs font-semibold text-white inline-flex items-center justify-center gap-1.5 cursor-pointer"
             style={{ backgroundColor: 'var(--accent-primary)' }}
           >
             <CheckCircle2 size={14} />
-            {selectedCount === 0
-              ? 'Ignorar selecionados'
-              : linkedCount > 0 && newCount > 0
-              ? `Confirmar (${newCount} novo(s) · ${linkedCount} vinculado(s))`
-              : linkedCount > 0
-              ? `Vincular sem duplicar (${linkedCount})`
-              : `Confirmar e lançar (${newCount})`}
+            Confirmar todos ({unreviewedOpenFinanceTxs.length})
           </button>
         </div>
       </div>

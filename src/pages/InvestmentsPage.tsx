@@ -3,13 +3,17 @@ import { createPortal } from 'react-dom';
 import {
   ArrowDownLeft,
   ArrowUpRight,
+  ChevronLeft,
+  ChevronRight,
   Download,
   Info,
+  Landmark,
   Layers,
   Loader2,
   Plus,
   RefreshCw,
   Sparkles,
+  Target,
   Trash2,
   TrendingUp,
   Upload,
@@ -32,7 +36,7 @@ import {
 import { useFinance } from '../store/financeStore';
 import { VioraDatePicker } from '../components/ui/VioraDatePicker';
 import { VioraSelect } from '../components/ui/VioraSelect';
-import { AssetClass, InvestmentMovement, InvestmentMovementType } from '../types/finance';
+import { AssetClass, InvestmentAsset, InvestmentMovement, InvestmentMovementType } from '../types/finance';
 import { formatBRL, formatCompactBRL, formatDateBR, generateId } from '../utils/formatters';
 import {
   ensureBaselineMovements,
@@ -53,6 +57,15 @@ import {
   StockTradesTab,
 } from '../components/TradingAndCostsTabs';
 import { InvestmentStatementTab } from '../components/InvestmentStatementTab';
+
+function parseBRLInput(raw: string): number {
+  const c = raw.replace(/[R$\s%]/g, '').trim();
+  if (!c) return 0;
+  if (c.includes(',') && c.includes('.')) {
+    return parseFloat(c.replace(/\./g, '').replace(',', '.')) || 0;
+  }
+  return parseFloat(c.replace(',', '.')) || 0;
+}
 
 function formatShortVal(value: number, privacy = false): string {
   if (privacy) return '••';
@@ -95,7 +108,10 @@ const TABS: Array<{ id: InvestmentTab; label: string }> = [
 export const InvestmentsPage: React.FC = () => {
   const {
     accounts,
+    goals,
     investments,
+    pluggyConfig,
+    setOpenFinanceModalOpen,
     addInvestment,
     updateInvestmentPrice,
     addInvestmentMovement,
@@ -157,19 +173,48 @@ export const InvestmentsPage: React.FC = () => {
   const excelInputRef = useRef<HTMLInputElement>(null);
   const [excelError, setExcelError] = useState<string | null>(null);
 
+  // Confirm delete asset modal (replaces native window.confirm)
+  const [deletingAsset, setDeletingAsset] = useState<InvestmentAsset | null>(null);
+
+  // Sub-tabs horizontal scroll corner arrows (zero ugly scrollbar)
+  const tabsScrollRef = useRef<HTMLDivElement>(null);
+  const [canScrollTabsLeft, setCanScrollTabsLeft] = useState(false);
+  const [canScrollTabsRight, setCanScrollTabsRight] = useState(false);
+
+  const updateTabScrollArrows = () => {
+    const el = tabsScrollRef.current;
+    if (!el) return;
+    setCanScrollTabsLeft(el.scrollLeft > 4);
+    setCanScrollTabsRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
+  };
+
+  useEffect(() => {
+    updateTabScrollArrows();
+    const onResize = () => updateTabScrollArrows();
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  const scrollTabsBy = (dir: -1 | 1) => {
+    tabsScrollRef.current?.scrollBy({ left: dir * 180, behavior: 'smooth' });
+  };
+
   const movAsset = useMemo(
     () => investments.find((a) => a.id === movAssetId) ?? null,
     [investments, movAssetId]
   );
 
   useEffect(() => {
-    if (!movAssetId) return;
+    if (!movAssetId && !deletingAsset) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMovAssetId(null);
+      if (e.key === 'Escape') {
+        setMovAssetId(null);
+        setDeletingAsset(null);
+      }
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [movAssetId]);
+  }, [movAssetId, deletingAsset]);
 
   const handleImportInvestmentsExcel = async (file: File) => {
     setExcelError(null);
@@ -285,8 +330,8 @@ export const InvestmentsPage: React.FC = () => {
   // Automatic CDI yield preview when user enters appliedDate + principal in Renda Fixa
   const autoAccruedPreview = useMemo(() => {
     if (fClass !== 'renda_fixa' || !fAppliedDate) return null;
-    const principal = (parseFloat(fQty.replace(',', '.')) || 1) * (parseFloat(fAvgPrice.replace(',', '.')) || 0);
-    const cdiMult = parseFloat(fCdiPct.replace(',', '.')) || 0;
+    const principal = (parseBRLInput(fQty) || 1) * parseBRLInput(fAvgPrice);
+    const cdiMult = parseBRLInput(fCdiPct);
     if (principal <= 0 || cdiMult <= 0) return null;
     return computeCdiAccruedSince(principal, cdiAnnual, cdiMult, fAppliedDate);
   }, [fClass, fAppliedDate, fQty, fAvgPrice, fCdiPct, cdiAnnual]);
@@ -296,8 +341,8 @@ export const InvestmentsPage: React.FC = () => {
     const customCaixinha = fClass === 'renda_fixa' ? fCaixinhaName.trim() : '';
     const finalTicker = customCaixinha || fTicker.trim();
     if (!finalTicker) return;
-    const qtyNum = parseFloat(fQty.replace(',', '.')) || 1;
-    const cdiNum = fClass === 'renda_fixa' ? parseFloat(fCdiPct.replace(',', '.')) || undefined : undefined;
+    const qtyNum = parseBRLInput(fQty) || 1;
+    const cdiNum = fClass === 'renda_fixa' ? parseBRLInput(fCdiPct) || undefined : undefined;
 
     let avg = 0;
     let cur = 0;
@@ -305,16 +350,10 @@ export const InvestmentsPage: React.FC = () => {
     let initialMovements: InvestmentMovement[] | undefined;
 
     if (entryInputMode === 'ledger') {
-      const parseNum = (s: string) => {
-        const c = s.replace(/[R$\s]/g, '').trim();
-        if (!c) return 0;
-        if (c.includes(',') && c.includes('.')) return parseFloat(c.replace(/\./g, '').replace(',', '.')) || 0;
-        return parseFloat(c.replace(',', '.')) || 0;
-      };
-      const initBal = Math.max(0, parseNum(fInitBalance));
-      const addIn = Math.max(0, parseNum(fInitEntries));
-      const addOut = Math.max(0, parseNum(fInitExits));
-      const addYield = Math.max(0, parseNum(fInitYield));
+      const initBal = Math.max(0, parseBRLInput(fInitBalance));
+      const addIn = Math.max(0, parseBRLInput(fInitEntries));
+      const addOut = Math.max(0, parseBRLInput(fInitExits));
+      const addYield = Math.max(0, parseBRLInput(fInitYield));
       const startISO = fAppliedDate || new Date().toISOString().slice(0, 10);
       const todayISO = new Date().toISOString().slice(0, 10);
 
@@ -362,17 +401,17 @@ export const InvestmentsPage: React.FC = () => {
       prevYieldNum = calc.previousYield;
       initialMovements = movs;
     } else if (entryInputMode === 'total_and_yield') {
-      const totalNow = parseFloat(fTotalBalance.replace(',', '.')) || 0;
-      const yieldPart = parseFloat(fYieldPortion.replace(',', '.')) || 0;
+      const totalNow = parseBRLInput(fTotalBalance);
+      const yieldPart = parseBRLInput(fYieldPortion);
       const principalTotal = Math.max(0, totalNow - yieldPart);
       avg = Math.round((principalTotal / qtyNum) * 100) / 100;
       cur = Math.round((totalNow / qtyNum) * 100) / 100;
       prevYieldNum = yieldPart;
     } else {
-      avg = parseFloat(fAvgPrice.replace(',', '.')) || 0;
-      prevYieldNum = parseFloat(fPrevYield.replace(',', '.')) || 0;
-      const manualCur = parseFloat(fCurPrice.replace(',', '.'));
-      if (!isNaN(manualCur) && manualCur > 0) {
+      avg = parseBRLInput(fAvgPrice);
+      prevYieldNum = parseBRLInput(fPrevYield);
+      const manualCur = parseBRLInput(fCurPrice);
+      if (manualCur > 0) {
         cur = manualCur;
       } else if (autoAccruedPreview && autoAccruedPreview.accruedYield > 0) {
         cur = Math.round(((autoAccruedPreview.currentValue + prevYieldNum) / qtyNum) * 100) / 100;
@@ -384,7 +423,7 @@ export const InvestmentsPage: React.FC = () => {
     const autoInc =
       cdiNum && cdiNum > 0
         ? computeCdiMonthlyYield(qtyNum * cur, cdiAnnual, cdiNum)
-        : parseFloat(fMonthlyInc.replace(',', '.')) || 0;
+        : parseBRLInput(fMonthlyInc);
 
     const finalSector = customCaixinha
       ? (fSector.trim() || fTicker.trim() || 'Caixinha / CDI')
@@ -398,7 +437,7 @@ export const InvestmentsPage: React.FC = () => {
       quantity: qtyNum,
       averagePrice: avg,
       currentPrice: cur,
-      beta: fClass === 'acoes' || fClass === 'fiis' ? parseFloat(fBeta.replace(',', '.')) || 1 : undefined,
+      beta: fClass === 'acoes' || fClass === 'fiis' ? parseBRLInput(fBeta) || 1 : undefined,
       cdiPercent: cdiNum,
       appliedDate: fAppliedDate || undefined,
       previousYield: prevYieldNum > 0 ? prevYieldNum : undefined,
@@ -435,6 +474,22 @@ export const InvestmentsPage: React.FC = () => {
 
         {(activeTab === 'consolidado' || activeTab === 'extrato' || isAssetClassTab(activeTab)) && (
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setOpenFinanceModalOpen(true)}
+              className="px-3 py-2 rounded-xl text-xs font-semibold border flex items-center gap-1.5 cursor-pointer hover:opacity-90 transition-opacity"
+              style={{
+                backgroundColor: 'var(--accent-soft)',
+                borderColor: 'var(--border-strong)',
+                color: 'var(--accent-secondary)',
+              }}
+              title="Sincronizar investimentos via Open Finance (Meu Pluggy)"
+            >
+              <Landmark size={14} /> Open Finance
+              {pluggyConfig?.clientId && (
+                <span className="w-2 h-2 rounded-full" style={{ backgroundColor: 'var(--income)' }} />
+              )}
+            </button>
             <input
               ref={excelInputRef}
               type="file"
@@ -504,25 +559,73 @@ export const InvestmentsPage: React.FC = () => {
         </div>
       )}
 
-      {/* Sub-navigation Pills (keeps sidebar clean!) */}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-        {TABS.map((tab) => {
-          const active = activeTab === tab.id;
-          return (
+      {/* Sub-navigation Pills with corner minimalist arrows (no native scrollbar) */}
+      <div className="relative flex items-center">
+        {canScrollTabsLeft && (
+          <div
+            className="absolute left-0 top-0 bottom-0 z-10 flex items-center pr-3 pointer-events-none"
+            style={{ background: 'linear-gradient(90deg, var(--bg-app) 55%, transparent 100%)' }}
+          >
             <button
-              key={tab.id}
-              onClick={() => setActiveTab(tab.id)}
-              className="px-3 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap transition-all cursor-pointer border"
+              type="button"
+              onClick={() => scrollTabsBy(-1)}
+              aria-label="Abas anteriores"
+              className="pointer-events-auto w-6 h-6 rounded-full border flex items-center justify-center cursor-pointer transition-all hover:border-[var(--accent-primary)] hover:text-[var(--accent-secondary)] shadow-sm"
               style={{
-                backgroundColor: active ? 'var(--accent-primary)' : 'var(--bg-card)',
-                borderColor: active ? 'var(--accent-primary)' : 'var(--border-subtle)',
-                color: active ? '#ffffff' : 'var(--text-secondary)',
+                backgroundColor: 'var(--bg-card)',
+                borderColor: 'var(--border-strong)',
+                color: 'var(--text-secondary)',
               }}
             >
-              {tab.label}
+              <ChevronLeft size={13} strokeWidth={2} />
             </button>
-          );
-        })}
+          </div>
+        )}
+
+        <div
+          ref={tabsScrollRef}
+          onScroll={updateTabScrollArrows}
+          className="viora-no-scrollbar flex items-center gap-1.5 overflow-x-auto w-full py-0.5"
+        >
+          {TABS.map((tab) => {
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                onClick={() => setActiveTab(tab.id)}
+                className="px-3 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap transition-all cursor-pointer border shrink-0"
+                style={{
+                  backgroundColor: active ? 'var(--accent-primary)' : 'var(--bg-card)',
+                  borderColor: active ? 'var(--accent-primary)' : 'var(--border-subtle)',
+                  color: active ? '#ffffff' : 'var(--text-secondary)',
+                }}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {canScrollTabsRight && (
+          <div
+            className="absolute right-0 top-0 bottom-0 z-10 flex items-center pl-3 pointer-events-none"
+            style={{ background: 'linear-gradient(270deg, var(--bg-app) 55%, transparent 100%)' }}
+          >
+            <button
+              type="button"
+              onClick={() => scrollTabsBy(1)}
+              aria-label="Próximas abas"
+              className="pointer-events-auto w-6 h-6 rounded-full border flex items-center justify-center cursor-pointer transition-all hover:border-[var(--accent-primary)] hover:text-[var(--accent-secondary)] shadow-sm"
+              style={{
+                backgroundColor: 'var(--bg-card)',
+                borderColor: 'var(--border-strong)',
+                color: 'var(--text-secondary)',
+              }}
+            >
+              <ChevronRight size={13} strokeWidth={2} />
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Add Asset Form */}
@@ -798,7 +901,7 @@ export const InvestmentsPage: React.FC = () => {
             </div>
           </div>
 
-          {entryInputMode === 'total_and_yield' && (parseFloat(fTotalBalance.replace(',', '.')) || 0) > 0 && (
+          {entryInputMode === 'total_and_yield' && parseBRLInput(fTotalBalance) > 0 && (
             <div
               className="p-3 rounded-xl border text-xs flex flex-wrap items-center justify-between gap-2"
               style={{
@@ -807,8 +910,8 @@ export const InvestmentsPage: React.FC = () => {
               }}
             >
               {(() => {
-                const tot = parseFloat(fTotalBalance.replace(',', '.')) || 0;
-                const yld = parseFloat(fYieldPortion.replace(',', '.')) || 0;
+                const tot = parseBRLInput(fTotalBalance);
+                const yld = parseBRLInput(fYieldPortion);
                 const princ = Math.max(0, tot - yld);
                 const pct = princ > 0 ? (yld / princ) * 100 : 0;
                 return (
@@ -975,20 +1078,26 @@ export const InvestmentsPage: React.FC = () => {
                     </div>
                   </div>
 
-                  <div className="space-y-2">
+                  <div className="space-y-1.5">
                     {portfolioStats.allocation.map((item) => (
-                      <div key={item.id} className="flex items-center justify-between text-xs">
-                        <div className="flex items-center gap-2">
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => setActiveTab(item.id)}
+                        className="w-full flex items-center justify-between text-xs px-2 py-1.5 -mx-2 rounded-xl hover:bg-[var(--bg-hover)]/50 cursor-pointer transition-colors"
+                        title={`Abrir aba ${item.fullName}`}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
                           <span
-                            className="text-[10px] font-bold px-1.5 py-0.5 rounded tabular-nums"
+                            className="text-[10px] font-bold px-1.5 py-0.5 rounded tabular-nums shrink-0"
                             style={{ backgroundColor: `${item.color}24`, color: item.color }}
                           >
                             {item.pct.toFixed(1)}%
                           </span>
-                          <span style={{ color: 'var(--text-secondary)' }}>{item.fullName}</span>
+                          <span className="truncate" style={{ color: 'var(--text-secondary)' }}>{item.fullName}</span>
                         </div>
-                        <span className="font-semibold tabular-nums">{formatBRL(item.Atual, privacyMode)}</span>
-                      </div>
+                        <span className="font-semibold tabular-nums shrink-0">{formatBRL(item.Atual, privacyMode)}</span>
+                      </button>
                     ))}
                   </div>
                 </>
@@ -1202,11 +1311,12 @@ export const InvestmentsPage: React.FC = () => {
                     const totalNow = a.quantity * a.currentPrice;
                     const diff = totalNow - totalCost;
                     const diffPct = totalCost > 0 ? (diff / totalCost) * 100 : 0;
+                    const linkedGoalsForAsset = goals.filter((g) => g.linkedInvestmentId === a.id);
 
                     return (
                       <tr key={a.id} className="border-b last:border-none hover:bg-[var(--bg-hover)]/40" style={{ borderColor: 'var(--border-subtle)' }}>
                         <td className="py-3 pr-3">
-                          <div className="font-semibold flex items-center gap-1.5">
+                          <div className="font-semibold flex flex-wrap items-center gap-1.5">
                             <span>{a.ticker}</span>
                             {a.cdiPercent && (
                               <span
@@ -1216,6 +1326,25 @@ export const InvestmentsPage: React.FC = () => {
                                 {a.cdiPercent}% CDI
                               </span>
                             )}
+                            {a.pluggyId && (
+                              <span
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9.5px] font-semibold"
+                                style={{ backgroundColor: 'var(--income-soft)', color: 'var(--income)' }}
+                                title="Saldo sincronizado automaticamente via Open Finance"
+                              >
+                                <Landmark size={9} /> Open Finance
+                              </span>
+                            )}
+                            {linkedGoalsForAsset.map((lg) => (
+                              <span
+                                key={lg.id}
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9.5px] font-medium"
+                                style={{ backgroundColor: 'var(--bg-muted)', color: 'var(--text-secondary)' }}
+                                title={`Sincronizado automaticamente com a meta ${lg.name}`}
+                              >
+                                <Target size={9} style={{ color: lg.color }} /> {lg.name}
+                              </span>
+                            ))}
                           </div>
                           {a.assetClass === 'renda_fixa' && a.cdiPercent && (
                             <div className="text-[10px] mt-1 tabular-nums flex flex-wrap items-center gap-2" style={{ color: 'var(--income)' }}>
@@ -1295,11 +1424,8 @@ export const InvestmentsPage: React.FC = () => {
                               Movimentar
                             </button>
                             <button
-                              onClick={() => {
-                                if (window.confirm(`Remover "${a.ticker}" da sua carteira de investimentos?`)) {
-                                  deleteInvestment(a.id);
-                                }
-                              }}
+                              type="button"
+                              onClick={() => setDeletingAsset(a)}
                               className="p-1.5 rounded-lg hover:bg-rose-500/10 hover:text-rose-400 transition-colors cursor-pointer"
                               style={{ color: 'var(--text-muted)' }}
                               title="Remover ativo"
@@ -1341,8 +1467,7 @@ export const InvestmentsPage: React.FC = () => {
 
         const handleSaveMovement = (e: React.FormEvent) => {
           e.preventDefault();
-          const cleaned = movAmount.replace(/[R$\s]/g, '').replace(/\./g, '').replace(',', '.');
-          const val = parseFloat(cleaned) || parseFloat(movAmount.replace(',', '.')) || 0;
+          const val = parseBRLInput(movAmount);
           if (val <= 0) return;
 
           addInvestmentMovement(
@@ -1353,7 +1478,7 @@ export const InvestmentsPage: React.FC = () => {
               date: movDate || new Date().toISOString().slice(0, 10),
               note: movNote.trim() || undefined,
             },
-            movSyncAccount && movType !== 'rendimento'
+            movSyncAccount
               ? { syncAccountId: movAccountId || accounts[0]?.id }
               : undefined
           );
@@ -1482,7 +1607,7 @@ export const InvestmentsPage: React.FC = () => {
                   className="viora-input w-full px-3 py-2 text-xs"
                 />
 
-                {movType !== 'rendimento' && accounts.length > 0 && (
+                {accounts.length > 0 && (
                   <div
                     className="p-2.5 rounded-xl border space-y-2"
                     style={{ backgroundColor: 'var(--bg-muted)', borderColor: 'var(--border-subtle)' }}
@@ -1496,20 +1621,29 @@ export const InvestmentsPage: React.FC = () => {
                       />
                       <span style={{ color: 'var(--text-secondary)' }}>
                         {movType === 'resgate'
-                          ? 'Creditar na conta bancária (lançar em Movimentações)'
-                          : 'Registrar transferência na conta bancária'}
+                          ? 'Creditar na conta bancária (transferência de patrimônio)'
+                          : movType === 'aporte'
+                          ? 'Debitar da conta bancária (transferência de aporte)'
+                          : 'Creditar rendimento na conta (entra como Receita Passiva)'}
                       </span>
                     </label>
                     {movSyncAccount && (
-                      <VioraSelect
-                        value={movAccountId}
-                        onChange={setMovAccountId}
-                        options={accounts.map((acc) => ({
-                          value: acc.id,
-                          label: acc.name,
-                          colorDot: acc.color,
-                        }))}
-                      />
+                      <>
+                        <VioraSelect
+                          value={movAccountId}
+                          onChange={setMovAccountId}
+                          options={accounts.map((acc) => ({
+                            value: acc.id,
+                            label: acc.name,
+                            colorDot: acc.color,
+                          }))}
+                        />
+                        {accounts.find((a) => a.id === movAccountId)?.pluggyId && (
+                          <p className="text-[10px]" style={{ color: 'var(--accent-secondary)' }}>
+                            Esta conta usa <strong>Open Finance</strong>: se o banco já lançou essa movimentação no extrato, desmarque acima para evitar duplicidade.
+                          </p>
+                        )}
+                      </>
                     )}
                   </div>
                 )}
@@ -1565,10 +1699,7 @@ export const InvestmentsPage: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => {
-                          const c = bankSyncInput.replace(/[R$\s]/g, '').trim();
-                          const val = c.includes(',') && c.includes('.')
-                            ? parseFloat(c.replace(/\./g, '').replace(',', '.')) || 0
-                            : parseFloat(c.replace(',', '.')) || 0;
+                          const val = parseBRLInput(bankSyncInput);
                           if (val > 0) {
                             reconcileInvestmentBalance(movAsset.id, val);
                             setBankSyncInput('');
@@ -1600,7 +1731,7 @@ export const InvestmentsPage: React.FC = () => {
                     Nenhuma movimentação registrada ainda.
                   </p>
                 ) : (
-                  <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
+                  <div className="space-y-1.5 max-h-48 overflow-y-auto viora-thin-scroll pr-1">
                     {history.map((m) => {
                       const badgeStyle =
                         m.type === 'aporte'
@@ -1658,6 +1789,75 @@ export const InvestmentsPage: React.FC = () => {
           document.body
         );
       })()}
+
+      {/* Styled Delete Investment Confirmation Modal */}
+      {deletingAsset &&
+        createPortal(
+          (() => {
+            const linkedGoalsForDelete = goals.filter((g) => g.linkedInvestmentId === deletingAsset.id);
+            const curVal = deletingAsset.quantity * deletingAsset.currentPrice;
+            return (
+              <div
+                className="fixed inset-0 z-[9000] flex items-center justify-center p-3 sm:p-4 bg-black/65 backdrop-blur-xs"
+                onClick={() => setDeletingAsset(null)}
+              >
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className="w-full max-w-sm viora-card p-5 space-y-4 shadow-2xl animate-fade-up"
+                  style={{ backgroundColor: 'var(--bg-card)' }}
+                >
+                  <div className="flex items-start gap-3">
+                    <div
+                      className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
+                      style={{ backgroundColor: 'var(--expense-soft)', color: 'var(--expense)' }}
+                    >
+                      <Trash2 size={18} />
+                    </div>
+                    <div className="min-w-0">
+                      <h3 className="font-display text-sm font-bold">Remover investimento?</h3>
+                      <p className="text-xs mt-1 font-medium truncate">{deletingAsset.ticker}</p>
+                      <p className="text-[11px] mt-0.5 tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                        Saldo atual: {formatBRL(curVal, privacyMode)}
+                        {deletingAsset.broker ? ` · ${deletingAsset.broker}` : ''}
+                      </p>
+                      {linkedGoalsForDelete.length > 0 && (
+                        <p
+                          className="text-[10.5px] mt-2 px-2.5 py-1.5 rounded-lg"
+                          style={{ backgroundColor: 'var(--warning-soft)', color: 'var(--warning)' }}
+                        >
+                          Vinculado à(s) meta(s):{' '}
+                          <strong>{linkedGoalsForDelete.map((g) => g.name).join(', ')}</strong>. Elas voltarão para o modo manual.
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setDeletingAsset(null)}
+                      className="px-3.5 py-2 rounded-xl text-xs font-medium hover:bg-[var(--bg-muted)] cursor-pointer"
+                      style={{ color: 'var(--text-secondary)' }}
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        deleteInvestment(deletingAsset.id);
+                        setDeletingAsset(null);
+                      }}
+                      className="px-4 py-2 rounded-xl text-xs font-semibold text-white cursor-pointer"
+                      style={{ backgroundColor: 'var(--expense)' }}
+                    >
+                      Sim, remover
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })(),
+          document.body
+        )}
     </div>
   );
 };

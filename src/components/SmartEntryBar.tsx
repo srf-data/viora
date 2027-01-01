@@ -41,12 +41,14 @@ import {
 interface SmartEntryBarProps {
   onClose?: () => void;
   initialMode?: 'smart' | 'manual' | 'import';
+  initialTxType?: TransactionType;
   embedded?: boolean;
 }
 
 export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
   onClose,
   initialMode = 'smart',
+  initialTxType = 'expense',
   embedded = false,
 }) => {
   const {
@@ -139,7 +141,7 @@ export const SmartEntryBar: React.FC<SmartEntryBarProps> = ({
   );
 
   // Manual form state
-  const [mType, setMType] = useState<TransactionType>('expense');
+  const [mType, setMType] = useState<TransactionType>(initialTxType);
   const [mDesc, setMDesc] = useState('');
   const [mAmount, setMAmount] = useState('');
   const [mDate, setMDate] = useState(getTodayISO());
@@ -2160,7 +2162,8 @@ export const QuickEntryModal: React.FC<{
   open: boolean;
   onClose: () => void;
   initialMode?: 'smart' | 'manual' | 'import';
-}> = ({ open, onClose, initialMode = 'smart' }) => {
+  initialTxType?: TransactionType;
+}> = ({ open, onClose, initialMode = 'smart', initialTxType = 'expense' }) => {
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -2196,7 +2199,7 @@ export const QuickEntryModal: React.FC<{
             <X size={16} />
           </button>
         </div>
-        <SmartEntryBar onClose={onClose} initialMode={initialMode} />
+        <SmartEntryBar onClose={onClose} initialMode={initialMode} initialTxType={initialTxType} />
       </div>
     </div>
   );
