@@ -115,6 +115,28 @@ export function generateId(prefix = 'id'): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 }
 
+const UPPERCASE_CARD_TOKENS = new Set(['BTG', 'BB', 'C6', 'XP', 'PJ', 'MEI', 'BRB', 'VIP', 'ELO', 'AMEX']);
+const LOWERCASE_CONNECTORS = new Set(['de', 'da', 'do', 'dos', 'das', 'e']);
+
+/**
+ * Formata o nome do cartão com iniciais maiúsculas (Title Case),
+ * preservando siglas bancárias (BTG, BB, C6, XP, etc.).
+ */
+export function formatCardNameTitleCase(raw: string): string {
+  const trimmed = (raw || '').trim().replace(/\s+/g, ' ');
+  if (!trimmed) return '';
+  return trimmed
+    .split(' ')
+    .map((word, idx) => {
+      const upper = word.toUpperCase();
+      if (UPPERCASE_CARD_TOKENS.has(upper)) return upper;
+      const lower = word.toLowerCase();
+      if (idx > 0 && LOWERCASE_CONNECTORS.has(lower)) return lower;
+      return lower.charAt(0).toUpperCase() + lower.slice(1);
+    })
+    .join(' ');
+}
+
 export const MONTH_LABELS_PT = [
   'Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun',
   'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez',

@@ -41,6 +41,8 @@ export interface BankCard {
   color?: string;
   linkedAccountId?: string;
   pluggyId?: string;
+  /** Saldo oficial da fatura atual retornado pelo Open Finance (fallback quando não há lançamentos detalhados no ciclo) */
+  openFinanceBalance?: number;
 }
 
 export interface Category {

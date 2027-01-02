@@ -10,6 +10,7 @@ import {
   Landmark,
   Pencil,
   Plus,
+  RefreshCw,
   ShieldCheck,
   SlidersHorizontal,
   Trash2,
@@ -90,6 +91,7 @@ export const CardsAccountsPage: React.FC = () => {
     payCardInvoice,
     pluggyConfig,
     setOpenFinanceModalOpen,
+    openOpenFinanceModal,
     selectedCardId,
     setSelectedCardId,
   } = useFinance();
@@ -584,6 +586,18 @@ export const CardsAccountsPage: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap gap-2">
+          {pluggyConfig?.clientId && (
+            <button
+              type="button"
+              onClick={() => openOpenFinanceModal(true)}
+              className="px-3.5 py-2 rounded-xl text-xs font-semibold text-white flex items-center gap-1.5 cursor-pointer hover:opacity-90 transition-opacity"
+              style={{ backgroundColor: 'var(--accent-primary)' }}
+              title="Sincronizar todos os bancos conectados com status em tempo real"
+            >
+              <RefreshCw size={14} />
+              Sincronizar
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setOpenFinanceModalOpen(true)}

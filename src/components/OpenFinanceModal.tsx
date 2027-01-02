@@ -34,6 +34,7 @@ import { VioraSelect } from './ui/VioraSelect';
 interface OpenFinanceModalProps {
   open: boolean;
   onClose: () => void;
+  autoStart?: boolean;
 }
 
 interface BankSyncProgressRow {
@@ -45,7 +46,11 @@ interface BankSyncProgressRow {
   errorMessage?: string;
 }
 
-export const OpenFinanceModal: React.FC<OpenFinanceModalProps> = ({ open, onClose }) => {
+export const OpenFinanceModal: React.FC<OpenFinanceModalProps> = ({
+  open,
+  onClose,
+  autoStart = false,
+}) => {
   const { pluggyConfig, setPluggyConfig, applyPluggySync, setInvestmentSyncMode } = useFinance();
   const { getAccessToken } = useAuth();
 
@@ -77,21 +82,31 @@ export const OpenFinanceModal: React.FC<OpenFinanceModalProps> = ({ open, onClos
     const justOpened = open && !prevOpenRef.current;
     prevOpenRef.current = open;
     if (!justOpened) return;
-    setClientId(pluggyConfig?.clientId ?? '');
-    setClientSecret(pluggyConfig?.clientSecret ?? '');
-    setItems(
-      pluggyConfig?.itemIds?.length
-        ? pluggyConfig.itemIds.map((it) => ({ id: it.id, label: it.label ?? '' }))
-        : [{ id: '', label: '' }]
-    );
-    setShowGuide(!pluggyConfig?.clientId);
-    setView('form');
+    const nextClientId = pluggyConfig?.clientId ?? '';
+    const nextSecret = pluggyConfig?.clientSecret ?? '';
+    const nextItems = pluggyConfig?.itemIds?.length
+      ? pluggyConfig.itemIds.map((it) => ({ id: it.id, label: it.label ?? '' }))
+      : [{ id: '', label: '' }];
+    setClientId(nextClientId);
+    setClientSecret(nextSecret);
+    setItems(nextItems);
+    setShowGuide(!nextClientId);
     setGlobalError(null);
     setResult(null);
     setBankRows([]);
     setProgressPct(0);
     setActivePhaseText('');
-  }, [open, pluggyConfig]);
+
+    if (autoStart && nextClientId && nextSecret && nextItems.some((it) => it.id.trim().length > 0)) {
+      void runSync({
+        clientId: nextClientId,
+        clientSecret: nextSecret,
+        items: nextItems,
+      });
+    } else {
+      setView('form');
+    }
+  }, [open, autoStart, pluggyConfig]);
 
   useEffect(() => {
     if (!open) return;
@@ -102,15 +117,18 @@ export const OpenFinanceModal: React.FC<OpenFinanceModalProps> = ({ open, onClos
     return () => window.removeEventListener('keydown', onKey);
   }, [open, onClose, syncing]);
 
-  if (!open) return null;
-
-  const runSync = async () => {
+  const runSync = async (override?: {
+    clientId: string;
+    clientSecret: string;
+    items: Array<{ id: string; label: string }>;
+  }) => {
     setGlobalError(null);
     setResult(null);
 
-    const cleanClientId = clientId.trim();
-    const cleanSecret = clientSecret.trim();
-    const cleanItems = items
+    const cleanClientId = (override?.clientId ?? clientId).trim();
+    const cleanSecret = (override?.clientSecret ?? clientSecret).trim();
+    const sourceItems = override?.items ?? items;
+    const cleanItems = sourceItems
       .map((it) => ({ id: it.id.trim(), label: it.label.trim() || undefined }))
       .filter((it) => it.id.length > 0);
 
@@ -201,6 +219,7 @@ export const OpenFinanceModal: React.FC<OpenFinanceModalProps> = ({ open, onClos
               clientId: cleanClientId,
               clientSecret: cleanSecret,
               itemIds: [item.id],
+              itemLabels: item.label ? { [item.id]: item.label } : {},
               fromDate,
               syncAccounts,
               syncTransactions,
@@ -330,6 +349,8 @@ export const OpenFinanceModal: React.FC<OpenFinanceModalProps> = ({ open, onClos
   const hasAnyWarning = bankRows.some((r) => r.state === 'warning');
   const allSucceededClean =
     !syncing && !hasAnyError && !hasAnyWarning && bankRows.length > 0;
+
+  if (!open) return null;
 
   return createPortal(
     <div
@@ -745,7 +766,7 @@ export const OpenFinanceModal: React.FC<OpenFinanceModalProps> = ({ open, onClos
                 {!syncing && (hasAnyError || hasAnyWarning) && (
                   <button
                     type="button"
-                    onClick={runSync}
+                    onClick={() => void runSync()}
                     className="px-3.5 py-2 rounded-xl text-xs font-semibold border inline-flex items-center gap-1.5 cursor-pointer hover:border-[var(--accent-primary)]"
                     style={{
                       backgroundColor: 'var(--bg-muted)',

@@ -34,6 +34,24 @@ function mapConnectorToInstitution(name: string): string {
   return 'outro';
 }
 
+const UPPERCASE_TOKENS = new Set(['BTG', 'BB', 'C6', 'XP', 'PJ', 'MEI', 'BRB', 'VIP', 'ELO', 'AMEX']);
+const LOWERCASE_WORDS = new Set(['de', 'da', 'do', 'dos', 'das', 'e']);
+
+function titleCaseName(raw: string): string {
+  const trimmed = (raw || '').trim().replace(/\s+/g, ' ');
+  if (!trimmed) return '';
+  return trimmed
+    .split(' ')
+    .map((word, idx) => {
+      const upper = word.toUpperCase();
+      if (UPPERCASE_TOKENS.has(upper)) return upper;
+      const lower = word.toLowerCase();
+      if (idx > 0 && LOWERCASE_WORDS.has(lower)) return lower;
+      return lower.charAt(0).toUpperCase() + lower.slice(1);
+    })
+    .join(' ');
+}
+
 function friendlyAccountName(rawName: string, institution: string, isCard: boolean): string {
   const map: Record<string, string> = {
     nubank: isCard ? 'Nubank' : 'Conta Nubank',
@@ -46,8 +64,21 @@ function friendlyAccountName(rawName: string, institution: string, isCard: boole
     caixa: isCard ? 'Caixa' : 'Conta Caixa',
     c6: isCard ? 'C6 Bank' : 'Conta C6',
   };
-  if (institution !== 'outro' && map[institution]) return map[institution];
-  return rawName.length > 26 ? `${rawName.slice(0, 25).trim()}…` : rawName;
+  const formattedRaw = titleCaseName(rawName);
+  if (institution !== 'outro' && map[institution]) {
+    if (isCard && formattedRaw) {
+      const tierMatch = formattedRaw.match(/\b(Platinum|Ultravioleta|Black|Infinite|Gold|Signature|Carbon|Mastercard|Visa)\b/i);
+      if (tierMatch) {
+        const tier = titleCaseName(tierMatch[1]);
+        if (!map[institution].toLowerCase().includes(tier.toLowerCase())) {
+          return `${map[institution]} ${tier}`;
+        }
+      }
+    }
+    return map[institution];
+  }
+  const clipped = formattedRaw.length > 26 ? `${formattedRaw.slice(0, 25).trim()}…` : formattedRaw;
+  return clipped || (isCard ? 'Cartão' : 'Conta');
 }
 
 async function pluggyFetch(path: string, apiKey: string) {
@@ -122,6 +153,7 @@ export default async function handler(req: any, res: any) {
     clientId,
     clientSecret,
     itemIds = [],
+    itemLabels = {},
     fromDate,
     syncAccounts = true,
     syncTransactions = true,
@@ -326,14 +358,39 @@ export default async function handler(req: any, res: any) {
           }
         }
 
+        const userHintLabel =
+          itemLabels && typeof itemLabels === 'object' && typeof itemLabels[itemId] === 'string'
+            ? itemLabels[itemId].trim()
+            : '';
+
         let institution = mapConnectorToInstitution(bankName);
+        if (institution === 'outro' && userHintLabel) {
+          institution = mapConnectorToInstitution(userHintLabel);
+          if (bankName === 'Banco Open Finance') bankName = titleCaseName(userHintLabel);
+        }
 
         // Fetch Accounts (BANK + CREDIT)
         const accResp = await pluggyFetch(`/accounts?itemId=${encodeURIComponent(itemId)}`, apiKey);
         const accList: any[] = Array.isArray(accResp?.results) ? accResp.results : [];
 
+        // Scan ALL accounts in this item to infer bank institution when /items/:id is restricted
+        if (institution === 'outro') {
+          for (const a of accList) {
+            const candidate = mapConnectorToInstitution(
+              `${a?.marketingName || ''} ${a?.name || ''} ${a?.owner || ''}`
+            );
+            if (candidate !== 'outro') {
+              institution = candidate;
+              if (bankName === 'Banco Open Finance') {
+                bankName = friendlyAccountName(a?.marketingName || a?.name || '', candidate, true);
+              }
+              break;
+            }
+          }
+        }
+
         if (bankName === 'Banco Open Finance' && accList.length > 0) {
-          bankName = accList[0]?.marketingName || accList[0]?.name || bankName;
+          bankName = titleCaseName(accList[0]?.marketingName || accList[0]?.name || bankName);
           institution = mapConnectorToInstitution(bankName);
         }
 
@@ -376,7 +433,10 @@ export default async function handler(req: any, res: any) {
             }
 
             const closeDateStr = String(
-              acc.creditData?.balanceCloseDate || latestBill?.closingDate || ''
+              acc.creditData?.balanceCloseDate ||
+                latestBill?.billClosingDate ||
+                latestBill?.closingDate ||
+                ''
             );
             const dueDateStr = String(
               acc.creditData?.balanceDueDate || latestBill?.dueDate || ''

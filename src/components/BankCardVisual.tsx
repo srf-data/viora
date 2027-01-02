@@ -1,6 +1,6 @@
 import React from 'react';
 import { BankCard, BankInstitution, CardBrand } from '../types/finance';
-import { formatBRL } from '../utils/formatters';
+import { formatBRL, formatCardNameTitleCase } from '../utils/formatters';
 
 interface BankTheme {
   label: string;
@@ -182,7 +182,7 @@ export const BankCardVisual: React.FC<BankCardVisualProps> = ({
             style={{ backgroundColor: theme.accent }}
           />
           <span className="font-display font-bold text-[13px] tracking-tight text-white/95 truncate">
-            {card ? card.name : 'Visão Consolidada'}
+            {card ? formatCardNameTitleCase(card.name) : 'Visão Consolidada'}
           </span>
         </div>
 

@@ -35,6 +35,7 @@ import {
 import {
   addMonthsISO,
   computeCardDueDateISO,
+  formatCardNameTitleCase,
   generateId,
   getActiveInvoiceDueDateISO,
   resolveCreditExpenseStatus,
@@ -211,6 +212,8 @@ interface FinanceContextValue {
   setPluggyConfig: (cfg: PluggyConfig | undefined) => void;
   openFinanceModalOpen: boolean;
   setOpenFinanceModalOpen: (open: boolean) => void;
+  openFinanceAutoSync: boolean;
+  openOpenFinanceModal: (autoStart?: boolean) => void;
   reviewModalOpen: boolean;
   setReviewModalOpen: (open: boolean) => void;
   unreviewedOpenFinanceTxs: Transaction[];
@@ -373,7 +376,16 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
   >([]);
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const [pendingPluggyReview, setPendingPluggyReview] = useState<PendingOpenFinanceTx[]>([]);
-  const [openFinanceModalOpen, setOpenFinanceModalOpen] = useState(false);
+  const [openFinanceModalOpen, setOpenFinanceModalOpenState] = useState(false);
+  const [openFinanceAutoSync, setOpenFinanceAutoSync] = useState(false);
+  const setOpenFinanceModalOpen = (open: boolean) => {
+    if (!open) setOpenFinanceAutoSync(false);
+    setOpenFinanceModalOpenState(open);
+  };
+  const openOpenFinanceModal = (autoStart = false) => {
+    setOpenFinanceAutoSync(autoStart);
+    setOpenFinanceModalOpenState(true);
+  };
   const [reviewModalOpen, setReviewModalOpen] = useState(false);
   const [pendingInvestmentConflicts, setPendingInvestmentConflicts] = useState<
     PendingOpenFinanceInvestmentConflict[]
@@ -469,6 +481,13 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       });
     };
 
+    const normalizeCards = (rawCards: BankCard[] | undefined): BankCard[] => {
+      return (rawCards ?? []).map((c) => ({
+        ...c,
+        name: formatCardNameTitleCase(c.name) || c.name,
+      }));
+    };
+
     const hydrateLocal = () => {
       try {
         const raw = localStorage.getItem(key);
@@ -477,7 +496,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
           const norm = normalizeCategoriesAndTransactions(parsed.categories, parsed.transactions);
           setData({
             accounts: pruneUnusedDefaultAccount(parsed.accounts ?? [], norm.transactions),
-            cards: parsed.cards ?? [],
+            cards: normalizeCards(parsed.cards),
             categories: norm.categories,
             transactions: norm.transactions,
             goals: parsed.goals ?? [],
@@ -520,7 +539,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
             const norm = normalizeCategoriesAndTransactions(parsed.categories, parsed.transactions);
             setData({
               accounts: pruneUnusedDefaultAccount(parsed.accounts ?? [], norm.transactions),
-              cards: parsed.cards ?? [],
+              cards: normalizeCards(parsed.cards),
               categories: norm.categories,
               transactions: norm.transactions,
               goals: parsed.goals ?? [],
@@ -988,17 +1007,20 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const addCard = (card: Omit<BankCard, 'id'>) => {
-    const newCard: BankCard = { ...card, id: generateId('card') };
+    const cleanName = formatCardNameTitleCase(card.name) || card.name;
+    const newCard: BankCard = { ...card, name: cleanName, id: generateId('card') };
     setData((prev) => ({ ...prev, cards: [...prev.cards, newCard] }));
-    showToast(`Cartão ${card.name} adicionado.`);
+    showToast(`Cartão ${cleanName} adicionado.`);
   };
 
   const updateCard = (card: BankCard) => {
+    const cleanName = formatCardNameTitleCase(card.name) || card.name;
+    const normalizedCard: BankCard = { ...card, name: cleanName };
     setData((prev) => ({
       ...prev,
-      cards: prev.cards.map((c) => (c.id === card.id ? card : c)),
+      cards: prev.cards.map((c) => (c.id === card.id ? normalizedCard : c)),
     }));
-    showToast(`Cartão ${card.name} atualizado.`);
+    showToast(`Cartão ${cleanName} atualizado.`);
   };
 
   const deleteCard = (id: string) => {
@@ -1361,6 +1383,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       // 2. Merge Credit Cards & auto-link each card to its same-bank Open Finance account
       for (const pCard of payload.cards ?? []) {
         const inst = (VALID_INSTITUTIONS.has(pCard.institution) ? pCard.institution : 'outro') as BankCard['institution'];
+        const cleanCardName = formatCardNameTitleCase(pCard.name) || pCard.name;
         const matchingBankAcc =
           (inst !== 'outro'
             ? nextAccounts.find((a) => a.pluggyId && a.institution === inst) ??
@@ -1370,7 +1393,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         const existingIdx = nextCards.findIndex(
           (c) =>
             c.pluggyId === pCard.pluggyId ||
-            (pCard.lastFour && c.lastFour === pCard.lastFour && c.institution === inst) ||
+            (pCard.lastFour && c.lastFour === pCard.lastFour) ||
             (!c.pluggyId && inst !== 'outro' && c.institution === inst)
         );
         if (existingIdx >= 0) {
@@ -1379,20 +1402,26 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
             matchingBankAcc &&
             (!ex.linkedAccountId || ex.linkedAccountId === 'acc_default') &&
             matchingBankAcc.id !== 'acc_default';
+          const shouldUpgradeName =
+            ex.name === ex.name.toLowerCase() ||
+            (ex.institution === 'outro' && inst !== 'outro');
           nextCards[existingIdx] = {
             ...ex,
+            name: shouldUpgradeName ? cleanCardName : formatCardNameTitleCase(ex.name) || ex.name,
+            institution: ex.institution === 'outro' && inst !== 'outro' ? inst : ex.institution,
             pluggyId: pCard.pluggyId,
             limit: pCard.limit > 0 ? pCard.limit : ex.limit,
             lastFour: pCard.lastFour ?? ex.lastFour,
             closingDay: pCard.hasExactDates && pCard.closingDay ? pCard.closingDay : ex.closingDay,
             dueDay: pCard.hasExactDates && pCard.dueDay ? pCard.dueDay : ex.dueDay,
+            openFinanceBalance: Math.round(Math.abs(pCard.balance || 0) * 100) / 100,
             linkedAccountId: shouldRelink ? matchingBankAcc.id : ex.linkedAccountId ?? matchingBankAcc?.id,
           };
           pluggyCardIdToVioraCardId.set(pCard.pluggyId, ex.id);
         } else {
           const newCard: BankCard = {
             id: generateId('card'),
-            name: pCard.name,
+            name: cleanCardName,
             institution: inst,
             kind: 'credit',
             brand: (['visa', 'mastercard', 'elo', 'amex'].includes(pCard.brand)
@@ -1402,6 +1431,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
             closingDay: pCard.closingDay || 25,
             dueDay: pCard.dueDay || 5,
             lastFour: pCard.lastFour,
+            openFinanceBalance: Math.round(Math.abs(pCard.balance || 0) * 100) / 100,
             linkedAccountId: matchingBankAcc?.id,
             pluggyId: pCard.pluggyId,
           };
@@ -1411,13 +1441,15 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         }
       }
 
-      // 3. Merge Transactions (strict deduplication by pluggy:<id> tag, dismissed IDs, and ±2-day same-amount match)
-      const existingPluggyTags = new Set<string>();
+      // 3. Merge Transactions (deduplicate + repair previously misclassified Open Finance card transactions)
+      const repairedPrevTxs = [...prev.transactions];
+      const existingPluggyTagToIdx = new Map<string, number>();
       const dismissedSet = new Set<string>(prev.pluggyConfig?.dismissedPluggyIds ?? []);
       const existingFingerprints = new Set<string>();
-      for (const t of prev.transactions) {
+      for (let idx = 0; idx < repairedPrevTxs.length; idx++) {
+        const t = repairedPrevTxs[idx];
         for (const tag of t.tags ?? []) {
-          if (tag.startsWith('pluggy:')) existingPluggyTags.add(tag);
+          if (tag.startsWith('pluggy:')) existingPluggyTagToIdx.set(tag, idx);
         }
         const fp = `${t.date}|${t.type}|${Math.round(t.amount * 100)}|${normText(t.description).slice(0, 18)}`;
         existingFingerprints.add(fp);
@@ -1434,31 +1466,6 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       for (const pTx of payload.transactions ?? []) {
         const pTag = `pluggy:${pTx.pluggyId}`;
         const pCents = Math.round(pTx.amount * 100);
-        const fp = `${pTx.date}|${pTx.type}|${pCents}|${normText(pTx.description).slice(0, 18)}`;
-        const isBankInvoicePaymentDesc =
-          !pTx.isCreditCard &&
-          pTx.type === 'expense' &&
-          /pagamentofatura|pagtofatura|faturacartao|pagamentocartao|pagamentodefat/.test(
-            normText(pTx.description)
-          );
-        const matchesManual = prev.transactions.some(
-          (t) =>
-            (t.type === pTx.type || (isBankInvoicePaymentDesc && t.type === 'invoice_payment')) &&
-            Math.round(t.amount * 100) === pCents &&
-            dayDiff(t.date, pTx.date) <= (isBankInvoicePaymentDesc ? 5 : 2)
-        );
-        if (
-          existingPluggyTags.has(pTag) ||
-          dismissedSet.has(pTx.pluggyId) ||
-          existingFingerprints.has(fp) ||
-          matchesManual
-        ) {
-          skippedDuplicates += 1;
-          continue;
-        }
-        existingPluggyTags.add(pTag);
-        existingFingerprints.add(fp);
-
         const linkedCardId = pTx.isCreditCard
           ? pluggyCardIdToVioraCardId.get(pTx.pluggyAccountId)
           : undefined;
@@ -1466,17 +1473,75 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         const linkedAccId = !pTx.isCreditCard
           ? pluggyAccIdToVioraAccId.get(pTx.pluggyAccountId) ?? nextAccounts[0]?.id
           : linkedCard?.linkedAccountId ?? nextAccounts[0]?.id;
-
         const pm = (['credit', 'debit', 'pix', 'cash', 'transfer', 'boleto'].includes(pTx.paymentMethod)
           ? pTx.paymentMethod
           : pTx.isCreditCard
           ? 'credit'
           : 'debit') as Transaction['paymentMethod'];
-
-        const status =
+        const computedStatus =
           pTx.type === 'expense' && pm === 'credit'
             ? resolveCreditExpenseStatus(pTx.date, linkedCard)
             : pTx.status;
+
+        // If already imported via Pluggy, repair any misclassified credit card tx (type/cardId/status) instead of blindly skipping
+        const existingPluggyIdx = existingPluggyTagToIdx.get(pTag);
+        if (existingPluggyIdx !== undefined) {
+          const ex = repairedPrevTxs[existingPluggyIdx];
+          if (pTx.isCreditCard && ex) {
+            const needsTypeFix = pTx.type === 'expense' && ex.type === 'income';
+            const needsCardFix = Boolean(linkedCardId && ex.cardId !== linkedCardId);
+            const needsPmFix = ex.paymentMethod !== 'credit';
+            const manuallyPaid = (ex.tags ?? []).includes('fatura_paga_manual');
+            const needsStatusFix = !manuallyPaid && pTx.type === 'expense' && ex.status !== computedStatus;
+            if (needsTypeFix || needsCardFix || needsPmFix || needsStatusFix) {
+              repairedPrevTxs[existingPluggyIdx] = {
+                ...ex,
+                type: needsTypeFix ? 'expense' : ex.type,
+                categoryId: needsTypeFix
+                  ? inferPluggyCategory(
+                      'expense',
+                      pTx.description,
+                      pTx.categoryHint,
+                      pTx.merchant,
+                      prev.savedPlaces ?? [],
+                      repairedPrevTxs
+                    )
+                  : ex.categoryId,
+                cardId: linkedCardId ?? ex.cardId,
+                paymentMethod: 'credit',
+                status: needsStatusFix ? computedStatus : ex.status,
+              };
+            }
+          }
+          skippedDuplicates += 1;
+          continue;
+        }
+
+        const fp = `${pTx.date}|${pTx.type}|${pCents}|${normText(pTx.description).slice(0, 18)}`;
+        const isBankInvoicePaymentDesc =
+          !pTx.isCreditCard &&
+          pTx.type === 'expense' &&
+          /pagamentofatura|pagtofatura|faturacartao|pagamentocartao|pagamentodefat/.test(
+            normText(pTx.description)
+          );
+        const matchesManual = repairedPrevTxs.some(
+          (t) =>
+            (t.type === pTx.type || (isBankInvoicePaymentDesc && t.type === 'invoice_payment')) &&
+            Math.round(t.amount * 100) === pCents &&
+            dayDiff(t.date, pTx.date) <= (isBankInvoicePaymentDesc ? 5 : 2)
+        );
+        if (
+          dismissedSet.has(pTx.pluggyId) ||
+          existingFingerprints.has(fp) ||
+          matchesManual
+        ) {
+          skippedDuplicates += 1;
+          continue;
+        }
+        existingPluggyTagToIdx.set(pTag, -1);
+        existingFingerprints.add(fp);
+
+        const status = computedStatus;
 
         const instObj =
           pTx.installmentNumber && pTx.totalInstallments && pTx.totalInstallments > 1
@@ -1558,7 +1623,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         addedTransactions += 1;
       }
 
-      const mergedTransactions = [...newTxs, ...prev.transactions];
+      const mergedTransactions = [...newTxs, ...repairedPrevTxs];
 
       // Reconcile each Open Finance bank account's initialBalance AFTER merging new transactions
       // so displayed balance ALWAYS matches the official bank balance with zero double-subtraction!
@@ -3050,41 +3115,67 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       ? getActiveInvoiceDueDateISO(todayISO, card.dueDay).slice(0, 7)
       : todayYM;
 
-    let pendingTotal = 0;
-    for (const t of data.transactions) {
-      if (t.type !== 'expense') continue;
-      const txDueYM = card
-        ? computeCardDueDateISO(t.date, card.closingDay, card.dueDay).slice(0, 7)
-        : t.date.slice(0, 7);
-      if (txDueYM !== currentDueYM) continue;
+    const sumPendingForCycle = (targetDueYM: string): number => {
+      let total = 0;
+      for (const t of data.transactions) {
+        if (t.type !== 'expense') continue;
+        const txDueYM = card
+          ? computeCardDueDateISO(t.date, card.closingDay, card.dueDay).slice(0, 7)
+          : t.date.slice(0, 7);
+        if (txDueYM !== targetDueYM) continue;
 
-      if (t.paymentSplits && t.paymentSplits.length > 0) {
-        for (const sp of t.paymentSplits) {
-          if (sp.method === 'credit' && sp.cardId === cardId && (sp.status ?? t.status) === 'pending') {
-            pendingTotal += sp.amount;
+        if (t.paymentSplits && t.paymentSplits.length > 0) {
+          for (const sp of t.paymentSplits) {
+            if (sp.method === 'credit' && sp.cardId === cardId && (sp.status ?? t.status) === 'pending') {
+              total += sp.amount;
+            }
           }
+          continue;
         }
-        continue;
+
+        if (t.cardId !== cardId || t.status !== 'pending') continue;
+        if (t.paymentMethod === 'debit' && !isCreditCard) continue;
+        if (!(t.paymentMethod === 'credit' || isCreditCard)) continue;
+        total += t.amount;
       }
 
-      if (t.cardId !== cardId || t.status !== 'pending') continue;
-      if (t.paymentMethod === 'debit' && !isCreditCard) continue;
-      if (!(t.paymentMethod === 'credit' || isCreditCard)) continue;
-      pendingTotal += t.amount;
+      const partialPaid = data.transactions
+        .filter((t) => {
+          if (t.type !== 'invoice_payment' || t.status !== 'completed' || t.cardId !== cardId) {
+            return false;
+          }
+          if (!t.tags.includes('fatura_parcial')) return false;
+          const ymTag = t.tags.find((tag) => tag.startsWith('fatura_ym:'));
+          return !ymTag || ymTag === `fatura_ym:${targetDueYM}`;
+        })
+        .reduce((sum, t) => sum + t.amount, 0);
+
+      return Math.max(0, Math.round((total - partialPaid) * 100) / 100);
+    };
+
+    const currentCycleTotal = sumPendingForCycle(currentDueYM);
+    if (currentCycleTotal > 0) return currentCycleTotal;
+
+    // If closed cycle is R$ 0 (already paid or empty), surface the active open next cycle (like Nubank/Itaú/BTG apps)
+    const nextDueYM = addMonthsISO(`${currentDueYM}-01`, 1).slice(0, 7);
+    const nextCycleTotal = sumPendingForCycle(nextDueYM);
+    if (nextCycleTotal > 0) return nextCycleTotal;
+
+    // Fallback to official Open Finance balance reported by the bank when itemized purchases aren't available yet
+    if (card?.openFinanceBalance && card.openFinanceBalance > 0) {
+      const partialPaid = data.transactions
+        .filter(
+          (t) =>
+            t.type === 'invoice_payment' &&
+            t.status === 'completed' &&
+            t.cardId === cardId &&
+            t.tags.includes('fatura_parcial')
+        )
+        .reduce((sum, t) => sum + t.amount, 0);
+      return Math.max(0, Math.round((card.openFinanceBalance - partialPaid) * 100) / 100);
     }
 
-    const partialPaid = data.transactions
-      .filter((t) => {
-        if (t.type !== 'invoice_payment' || t.status !== 'completed' || t.cardId !== cardId) {
-          return false;
-        }
-        if (!t.tags.includes('fatura_parcial')) return false;
-        const ymTag = t.tags.find((tag) => tag.startsWith('fatura_ym:'));
-        return !ymTag || ymTag === `fatura_ym:${currentDueYM}`;
-      })
-      .reduce((sum, t) => sum + t.amount, 0);
-
-    return Math.max(0, Math.round((pendingTotal - partialPaid) * 100) / 100);
+    return 0;
   };
 
   // Real credit card limit committed across ALL pending purchases & future installments (minus active partial payments)
@@ -3119,7 +3210,11 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       )
       .reduce((sum, t) => sum + t.amount, 0);
 
-    return Math.max(0, Math.round((totalPending - partialPaid) * 100) / 100);
+    const computed = Math.max(0, Math.round((totalPending - partialPaid) * 100) / 100);
+    if (computed === 0 && card?.openFinanceBalance && card.openFinanceBalance > 0) {
+      return Math.max(0, Math.round((card.openFinanceBalance - partialPaid) * 100) / 100);
+    }
+    return computed;
   };
 
   const getCardNextInvoices = (cardId: string, monthsCount = 4) => {
@@ -3273,6 +3368,8 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setPluggyConfig,
         openFinanceModalOpen,
         setOpenFinanceModalOpen,
+        openFinanceAutoSync,
+        openOpenFinanceModal,
         reviewModalOpen,
         setReviewModalOpen,
         unreviewedOpenFinanceTxs,

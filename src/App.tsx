@@ -13,6 +13,7 @@ import {
   LogOut,
   Menu,
   Moon,
+  RefreshCw,
   RotateCcw,
   Search,
   ShieldCheck,
@@ -126,6 +127,8 @@ const VioraShell: React.FC = () => {
     applyPluggySync,
     openFinanceModalOpen,
     setOpenFinanceModalOpen,
+    openFinanceAutoSync,
+    openOpenFinanceModal,
     setReviewModalOpen,
     unreviewedOpenFinanceTxs,
   } = useFinance();
@@ -140,6 +143,7 @@ const VioraShell: React.FC = () => {
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [legalOpen, setLegalOpen] = useState(false);
   const [legalTab, setLegalTab] = useState<'privacy' | 'terms'>('privacy');
+  const [bgSyncing, setBgSyncing] = useState(false);
   const profileMenuRef = useRef<HTMLDivElement>(null);
   const autoSyncedSessionRef = useRef(false);
 
@@ -157,11 +161,16 @@ const VioraShell: React.FC = () => {
 
     autoSyncedSessionRef.current = true;
     (async () => {
+      setBgSyncing(true);
       try {
         const token = await getAccessToken();
         const headers: Record<string, string> = { 'Content-Type': 'application/json' };
         if (token) headers.Authorization = `Bearer ${token}`;
         const fromDate = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+        const itemLabels: Record<string, string> = {};
+        for (const it of pluggyConfig.itemIds) {
+          if (it.label) itemLabels[it.id] = it.label;
+        }
         const resp = await fetch('/api/pluggy-sync', {
           method: 'POST',
           headers,
@@ -169,6 +178,7 @@ const VioraShell: React.FC = () => {
             clientId: pluggyConfig.clientId,
             clientSecret: pluggyConfig.clientSecret,
             itemIds: pluggyConfig.itemIds.map((it) => it.id),
+            itemLabels,
             fromDate,
             syncAccounts: true,
             syncTransactions: true,
@@ -180,6 +190,8 @@ const VioraShell: React.FC = () => {
         applyPluggySync(payload, { sendNewTxsToReview: true });
       } catch {
         // Silent background sync; user can still trigger manual sync anytime
+      } finally {
+        setBgSyncing(false);
       }
     })();
   }, [user, cloudLoading, pluggyConfig, getAccessToken, applyPluggySync]);
@@ -439,30 +451,48 @@ const VioraShell: React.FC = () => {
               </kbd>
             </button>
 
-            {/* Open Finance Quick Access / Status */}
-            <button
-              onClick={() => setOpenFinanceModalOpen(true)}
-              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl border text-xs font-medium transition-colors cursor-pointer hover:border-[var(--accent-primary)]"
-              style={{
-                backgroundColor: pluggyConfig?.clientId ? 'var(--accent-soft)' : 'var(--bg-card)',
-                borderColor: 'var(--border-subtle)',
-                color: pluggyConfig?.clientId ? 'var(--accent-secondary)' : 'var(--text-secondary)',
-              }}
-              title={
-                pluggyConfig?.lastSyncedAt
-                  ? `Open Finance conectado · Último sync: ${new Date(pluggyConfig.lastSyncedAt).toLocaleString('pt-BR')}`
-                  : 'Conectar ou sincronizar bancos via Open Finance'
-              }
-            >
-              <Landmark size={14} />
-              <span className="hidden xl:inline">Open Finance</span>
+            {/* Open Finance Quick Access / Status + 1-click Live Sync */}
+            <div className="hidden sm:inline-flex items-center gap-1">
+              <button
+                onClick={() => openOpenFinanceModal(false)}
+                className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl border text-xs font-medium transition-colors cursor-pointer hover:border-[var(--accent-primary)]"
+                style={{
+                  backgroundColor: pluggyConfig?.clientId ? 'var(--accent-soft)' : 'var(--bg-card)',
+                  borderColor: 'var(--border-subtle)',
+                  color: pluggyConfig?.clientId ? 'var(--accent-secondary)' : 'var(--text-secondary)',
+                }}
+                title={
+                  pluggyConfig?.lastSyncedAt
+                    ? `Open Finance conectado · Último sync: ${new Date(pluggyConfig.lastSyncedAt).toLocaleString('pt-BR')}`
+                    : 'Conectar ou sincronizar bancos via Open Finance'
+                }
+              >
+                {bgSyncing ? <Loader2 size={14} className="animate-spin" /> : <Landmark size={14} />}
+                <span className="hidden xl:inline">
+                  {bgSyncing ? 'Sincronizando…' : 'Open Finance'}
+                </span>
+                {pluggyConfig?.clientId && !bgSyncing && (
+                  <span
+                    className="w-1.5 h-1.5 rounded-full"
+                    style={{ backgroundColor: 'var(--income)' }}
+                  />
+                )}
+              </button>
               {pluggyConfig?.clientId && (
-                <span
-                  className="w-1.5 h-1.5 rounded-full"
-                  style={{ backgroundColor: 'var(--income)' }}
-                />
+                <button
+                  onClick={() => openOpenFinanceModal(true)}
+                  className="p-2 rounded-xl border transition-colors cursor-pointer hover:border-[var(--accent-primary)]"
+                  style={{
+                    backgroundColor: 'var(--bg-card)',
+                    borderColor: 'var(--border-subtle)',
+                    color: 'var(--accent-secondary)',
+                  }}
+                  title="Sincronizar bancos agora (ver progresso e diagnóstico)"
+                >
+                  <RefreshCw size={14} className={bgSyncing ? 'animate-spin' : ''} />
+                </button>
               )}
-            </button>
+            </div>
 
             {/* Open Finance Pending Confirmations Bell */}
             <button
@@ -835,6 +865,7 @@ const VioraShell: React.FC = () => {
 
       <OpenFinanceModal
         open={openFinanceModalOpen}
+        autoStart={openFinanceAutoSync}
         onClose={() => setOpenFinanceModalOpen(false)}
       />
       <OpenFinanceReviewModal />
