@@ -162,6 +162,8 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
     setMonthlyBudgetOverride,
     budgetMode,
     setBudgetMode,
+    creditDateBasis,
+    setCreditDateBasis,
     getCardCurrentInvoice,
     getCardCommittedLimit,
     getCardNextInvoices,
@@ -307,7 +309,36 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
     setPayModalTarget(null);
   };
 
-  // Filter transactions by period, account, card, category
+  // Adaptive credit card period basis:
+  // - 'auto' (default): 'invoice' when viewing an individual card (matches Fatura Atual to the cent!),
+  //                     'purchase' when viewing Consolidated/Accounts.
+  // - 'purchase': always filter credit card expenses by purchase date
+  // - 'invoice': always filter credit card expenses by their billing cycle (due month)
+  const effectiveCreditBasis: 'purchase' | 'invoice' =
+    creditDateBasis === 'auto'
+      ? selectedCard
+        ? 'invoice'
+        : 'purchase'
+      : creditDateBasis;
+
+  const periodOffsets = useMemo(() => {
+    if (period === 'this_month') return [0];
+    if (period === 'last_3_months') return [-2, -1, 0];
+    if (period === 'next_3_months') return [1, 2, 3];
+    return null; // this_year
+  }, [period]);
+
+  const cardById = useMemo(() => new Map(cards.map((c) => [c.id, c])), [cards]);
+
+  const shiftYearMonth = (baseYM: string, offset: number): string => {
+    const [y, m] = baseYM.split('-').map(Number);
+    const d = new Date(y, (m || 1) - 1 + offset, 1);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  };
+
+  const todayISO = getTodayISO();
+
+  // Filter transactions by period (respecting purchase date vs billing cycle basis), account, card, category
   const filteredTransactions = useMemo(() => {
     const ymSet = new Set(activeYMs);
     return transactions.filter((tx) => {
@@ -318,10 +349,35 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
       }
       if (filterCategoryId !== 'all' && tx.categoryId !== filterCategoryId) return false;
 
+      const linkedCard = tx.cardId ? cardById.get(tx.cardId) : undefined;
+      const isCreditExpense =
+        tx.type === 'expense' &&
+        linkedCard &&
+        (tx.paymentMethod === 'credit' || linkedCard.kind === 'credit');
+
+      if (effectiveCreditBasis === 'invoice' && isCreditExpense && linkedCard) {
+        const txDueYM = computeCardDueDateISO(tx.date, linkedCard.closingDay, linkedCard.dueDay).slice(0, 7);
+        if (!periodOffsets) {
+          return txDueYM.startsWith(String(now.getFullYear()));
+        }
+        const activeDueYM = getActiveInvoiceDueDateISO(todayISO, linkedCard.dueDay).slice(0, 7);
+        return periodOffsets.some((off) => shiftYearMonth(activeDueYM, off) === txDueYM);
+      }
+
       const txYM = tx.date.slice(0, 7);
       return ymSet.has(txYM);
     });
-  }, [transactions, selectedCardId, filterAccountId, filterCategoryId, activeYMs]);
+  }, [
+    transactions,
+    selectedCardId,
+    filterAccountId,
+    filterCategoryId,
+    activeYMs,
+    effectiveCreditBasis,
+    periodOffsets,
+    cardById,
+    todayISO,
+  ]);
 
   // Sum of category budgets configured in PlanningPage for the active period
   const planningBudgetTotal = useMemo(() => {
@@ -427,7 +483,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
     planningBudgetTotal,
   ]);
 
-  // Monthly cashflow chart (excludes redemptions, respects filters)
+  // Monthly cashflow chart (excludes redemptions, respects filters + adaptive invoice cycle basis)
   const cashflowData = useMemo(() => {
     const result = [];
     const offsets =
@@ -438,12 +494,27 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
       let inc = 0;
       let exp = 0;
       for (const tx of transactions) {
-        if (!tx.date.startsWith(ym)) continue;
         if (selectedCardId && tx.cardId !== selectedCardId) continue;
         if (filterAccountId !== 'all' && tx.accountId !== filterAccountId && tx.toAccountId !== filterAccountId) {
           continue;
         }
         if (filterCategoryId !== 'all' && tx.categoryId !== filterCategoryId) continue;
+
+        const linkedCard = tx.cardId ? cardById.get(tx.cardId) : undefined;
+        const isCreditExpense =
+          tx.type === 'expense' &&
+          linkedCard &&
+          (tx.paymentMethod === 'credit' || linkedCard.kind === 'credit');
+
+        let matchesSlot = tx.date.startsWith(ym);
+        if (effectiveCreditBasis === 'invoice' && isCreditExpense && linkedCard) {
+          const activeDueYM = getActiveInvoiceDueDateISO(todayISO, linkedCard.dueDay).slice(0, 7);
+          const slotDueYM = shiftYearMonth(activeDueYM, offset);
+          const txDueYM = computeCardDueDateISO(tx.date, linkedCard.closingDay, linkedCard.dueDay).slice(0, 7);
+          matchesSlot = txDueYM === slotDueYM;
+        }
+        if (!matchesSlot) continue;
+
         if (tx.type === 'income' && !isRedemptionTx(tx)) inc += tx.amount;
         if (tx.type === 'expense') exp += tx.amount;
       }
@@ -455,7 +526,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
       });
     }
     return result;
-  }, [transactions, selectedCardId, filterAccountId, filterCategoryId, period]);
+  }, [transactions, selectedCardId, filterAccountId, filterCategoryId, period, effectiveCreditBasis, cardById, todayISO]);
 
   const cashflowYAxis = useMemo(() => {
     const maxInc = Math.max(0, ...cashflowData.map((d) => d.income));
@@ -999,6 +1070,51 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
               ...categories.map((c) => ({ value: c.id, label: c.name, colorDot: c.color })),
             ]}
           />
+
+          {cards.length > 0 && (
+            <div
+              className="inline-flex items-center p-0.5 rounded-xl border"
+              style={{
+                backgroundColor: 'var(--bg-card)',
+                borderColor: 'var(--border-subtle)',
+              }}
+              title={
+                creditDateBasis === 'auto'
+                  ? `Adaptativo ativo: ${
+                      effectiveCreditBasis === 'invoice'
+                        ? 'usando Ciclo da Fatura (cartão selecionado)'
+                        : 'usando Data da Compra (consolidado)'
+                    }`
+                  : creditDateBasis === 'invoice'
+                  ? 'Agrupando gastos de cartão pelo ciclo/mês da fatura'
+                  : 'Agrupando gastos de cartão pela data da compra'
+              }
+            >
+              {(
+                [
+                  { id: 'auto', label: 'Auto' },
+                  { id: 'purchase', label: 'Compra' },
+                  { id: 'invoice', label: 'Fatura' },
+                ] as const
+              ).map((opt) => {
+                const active = creditDateBasis === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setCreditDateBasis(opt.id)}
+                    className="px-2 py-1 rounded-lg text-[11px] font-medium cursor-pointer transition-colors"
+                    style={{
+                      backgroundColor: active ? 'var(--accent-soft)' : 'transparent',
+                      color: active ? 'var(--accent-secondary)' : 'var(--text-muted)',
+                    }}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           {selectedCard && (
             <button
@@ -2180,11 +2296,15 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
                       </Pie>
                       <Tooltip
                         formatter={(val: number) => formatBRL(val, privacyMode)}
+                        wrapperStyle={{ zIndex: 30, pointerEvents: 'none' }}
+                        position={{ x: 6, y: -12 }}
                         contentStyle={{
                           backgroundColor: 'var(--bg-card)',
                           borderColor: 'var(--border-strong)',
                           borderRadius: '12px',
-                          fontSize: '12px',
+                          fontSize: '11.5px',
+                          padding: '6px 10px',
+                          boxShadow: 'var(--shadow-card)',
                         }}
                       />
                     </PieChart>

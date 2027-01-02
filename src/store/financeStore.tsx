@@ -60,6 +60,7 @@ interface PersistedUserData {
   savingsTargetPct?: number;
   monthlyBudgetOverride?: number;
   budgetMode?: 'planning' | 'custom';
+  creditDateBasis?: 'auto' | 'purchase' | 'invoice';
   investments?: InvestmentAsset[];
   stockTrades?: StockTrade[];
   optionTrades?: OptionTrade[];
@@ -147,6 +148,8 @@ interface FinanceContextValue {
   setMonthlyBudgetOverride: (val: number | undefined) => void;
   budgetMode: 'planning' | 'custom';
   setBudgetMode: (mode: 'planning' | 'custom') => void;
+  creditDateBasis: 'auto' | 'purchase' | 'invoice';
+  setCreditDateBasis: (basis: 'auto' | 'purchase' | 'invoice') => void;
 
   investments: InvestmentAsset[];
   addInvestment: (asset: Omit<InvestmentAsset, 'id'>) => void;
@@ -479,6 +482,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
             savingsTargetPct: parsed.savingsTargetPct,
             monthlyBudgetOverride: parsed.monthlyBudgetOverride,
             budgetMode: parsed.budgetMode ?? 'planning',
+            creditDateBasis: parsed.creditDateBasis ?? 'auto',
             investments: normalizeInvestments(parsed.investments ?? (user.isDemo ? DEMO_INVESTMENTS : [])),
             stockTrades: parsed.stockTrades ?? (user.isDemo ? DEMO_STOCK_TRADES : []),
             optionTrades: parsed.optionTrades ?? (user.isDemo ? DEMO_OPTION_TRADES : []),
@@ -521,6 +525,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
               savingsTargetPct: parsed.savingsTargetPct,
               monthlyBudgetOverride: parsed.monthlyBudgetOverride,
               budgetMode: parsed.budgetMode ?? 'planning',
+              creditDateBasis: parsed.creditDateBasis ?? 'auto',
               investments: normalizeInvestments(parsed.investments),
               stockTrades: parsed.stockTrades ?? [],
               optionTrades: parsed.optionTrades ?? [],
@@ -1132,6 +1137,11 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const budgetMode: 'planning' | 'custom' = data.budgetMode ?? 'planning';
   const setBudgetMode = (mode: 'planning' | 'custom') => {
     setData((prev) => ({ ...prev, budgetMode: mode }));
+  };
+
+  const creditDateBasis: 'auto' | 'purchase' | 'invoice' = data.creditDateBasis ?? 'auto';
+  const setCreditDateBasis = (basis: 'auto' | 'purchase' | 'invoice') => {
+    setData((prev) => ({ ...prev, creditDateBasis: basis }));
   };
 
   const investments = data.investments ?? [];
@@ -3215,6 +3225,8 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setMonthlyBudgetOverride,
         budgetMode,
         setBudgetMode,
+        creditDateBasis,
+        setCreditDateBasis,
         investments,
         addInvestment,
         updateInvestmentPrice,
