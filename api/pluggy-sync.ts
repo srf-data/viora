@@ -2,10 +2,10 @@ import { createClient } from '@supabase/supabase-js';
 
 const PLUGGY_API_BASE = 'https://api.pluggy.ai';
 
-// In-memory rate limit per user/IP (max 12 syncs per minute)
+// In-memory rate limit per user/IP (max 24 syncs per minute to support per-bank progressive sync)
 const rateBucket = new Map<string, { count: number; resetAt: number }>();
 
-function checkRateLimit(key: string, maxReqPerMin = 12): boolean {
+function checkRateLimit(key: string, maxReqPerMin = 24): boolean {
   const now = Date.now();
   const entry = rateBucket.get(key);
   if (!entry || now > entry.resetAt) {
@@ -23,7 +23,7 @@ function mapConnectorToInstitution(name: string): string {
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase();
   if (n.includes('itau')) return 'itau';
-  if (n.includes('nubank') || n.includes('nu pagamentos')) return 'nubank';
+  if (n.includes('nubank') || n.includes('nu pagamentos') || n.includes('nu financeira') || n.includes('nuinvest')) return 'nubank';
   if (n.includes('btg')) return 'btg';
   if (n.includes('santander')) return 'santander';
   if (n.includes('bradesco')) return 'bradesco';
@@ -59,9 +59,40 @@ async function pluggyFetch(path: string, apiKey: string) {
   });
   if (!resp.ok) {
     const errText = await resp.text().catch(() => '');
-    throw new Error(`Pluggy ${path} (${resp.status}): ${errText.slice(0, 180)}`);
+    const err = new Error(`Pluggy ${path} (HTTP ${resp.status}): ${errText.slice(0, 180)}`) as Error & {
+      status?: number;
+    };
+    err.status = resp.status;
+    throw err;
   }
   return resp.json();
+}
+
+async function pluggyFetchAllPages(basePath: string, apiKey: string, maxPages = 4): Promise<any[]> {
+  const all: any[] = [];
+  const sep = basePath.includes('?') ? '&' : '?';
+  for (let page = 1; page <= maxPages; page++) {
+    const data = await pluggyFetch(`${basePath}${sep}pageSize=500&page=${page}`, apiKey);
+    const results: any[] = Array.isArray(data?.results) ? data.results : [];
+    all.push(...results);
+    const totalPages = Number(data?.totalPages) || 1;
+    if (page >= totalPages || results.length < 500) break;
+  }
+  return all;
+}
+
+function describePluggyError(err: any, productLabel: string): string {
+  const status = err?.status;
+  if (status === 403) {
+    return `${productLabel}: acesso negado (HTTP 403) — verifique se este produto/banco está marcado em "Acesso via API" e no consentimento Open Finance no meu.pluggy.ai.`;
+  }
+  if (status === 404) {
+    return `${productLabel}: não disponível para este conector (HTTP 404).`;
+  }
+  if (status === 429) {
+    return `${productLabel}: limite temporário de requisições da Pluggy atingido (HTTP 429). Aguarde 1 minuto.`;
+  }
+  return `${productLabel}: ${err?.message || 'erro desconhecido ao consultar a Pluggy.'}`;
 }
 
 export default async function handler(req: any, res: any) {
@@ -83,7 +114,7 @@ export default async function handler(req: any, res: any) {
     if (data?.user) rateKey = `usr:${data.user.id}`;
   }
 
-  if (!checkRateLimit(rateKey, 12)) {
+  if (!checkRateLimit(rateKey, 24)) {
     return res.status(429).json({ error: 'Muitas sincronizações seguidas. Aguarde 1 minuto.' });
   }
 
@@ -142,6 +173,7 @@ export default async function handler(req: any, res: any) {
       bankName: string;
       institution: string;
       status: string;
+      executionStatus?: string;
       lastUpdatedAt?: string;
     }> = [];
 
@@ -165,6 +197,7 @@ export default async function handler(req: any, res: any) {
       dueDay: number;
       lastFour?: string;
       balance: number;
+      hasExactDates?: boolean;
     }> = [];
 
     const normalizedTransactions: Array<{
@@ -203,31 +236,105 @@ export default async function handler(req: any, res: any) {
       trancheCount?: number;
     }> = [];
 
+    const diagnostics: Array<{
+      itemId: string;
+      bankName: string;
+      institution: string;
+      status: string;
+      executionStatus?: string;
+      lastUpdatedAt?: string;
+      accountsCount: number;
+      cardsCount: number;
+      billsCount: number;
+      transactionsCount: number;
+      cardTransactionsCount: number;
+      investmentsCount: number;
+      warnings: string[];
+    }> = [];
+
     const itemErrors: Array<{ itemId: string; message: string }> = [];
 
     for (const itemId of cleanItemIds.slice(0, 10)) {
+      const itemWarnings: string[] = [];
+      let accountsCount = 0;
+      let cardsCount = 0;
+      let billsCount = 0;
+      let transactionsCount = 0;
+      let cardTransactionsCount = 0;
+      let investmentsCount = 0;
+
       try {
-        // Fetch item metadata (optional fallback if route restricted)
+        // Fetch item metadata & statusDetail
         let bankName = 'Banco Open Finance';
         let itemStatus = 'UPDATED';
+        let executionStatus: string | undefined;
         let lastUpdatedAt: string | undefined;
+
         try {
           const itemData = await pluggyFetch(`/items/${encodeURIComponent(itemId)}`, apiKey);
           bankName = itemData?.connector?.name || bankName;
-          itemStatus = itemData?.status || itemStatus;
+          itemStatus = String(itemData?.status || itemStatus).toUpperCase();
+          executionStatus = itemData?.executionStatus
+            ? String(itemData.executionStatus).toUpperCase()
+            : undefined;
           lastUpdatedAt = itemData?.lastUpdatedAt || itemData?.updatedAt;
-        } catch {
-          // Some personal tokens may restrict /items/:id; we still derive bank name from accounts
+
+          if (itemStatus === 'UPDATING') {
+            itemWarnings.push(
+              'Esta conexão ainda está atualizando no Meu Pluggy. Aguarde 1–2 minutos e sincronize novamente para receber cartões e investimentos.'
+            );
+          } else if (itemStatus === 'LOGIN_ERROR' || itemStatus === 'OUTDATED' || itemStatus === 'WAITING_USER_INPUT') {
+            itemWarnings.push(
+              `Conexão com status "${itemStatus}" no Meu Pluggy — abra meu.pluggy.ai e clique em atualizar/reconectar este banco.`
+            );
+          }
+
+          if (executionStatus === 'PARTIAL_SUCCESS') {
+            itemWarnings.push(
+              'A Pluggy sincronizou apenas parte dos produtos deste banco (PARTIAL_SUCCESS). Alguns dados como cartão ou investimentos podem não ter sido liberados pelo banco.'
+            );
+          }
+
+          const sd = itemData?.statusDetail;
+          if (sd && typeof sd === 'object') {
+            const productLabels: Record<string, string> = {
+              accounts: 'Contas',
+              creditCards: 'Cartões de Crédito',
+              transactions: 'Transações',
+              investments: 'Investimentos',
+            };
+            for (const [key, label] of Object.entries(productLabels)) {
+              const detail = sd[key];
+              if (!detail || typeof detail !== 'object') continue;
+              if (Array.isArray(detail.warnings) && detail.warnings.length > 0) {
+                const msg = detail.warnings
+                  .map((w: any) => w?.message || w?.code || String(w))
+                  .filter(Boolean)
+                  .join('; ');
+                if (msg) itemWarnings.push(`${label}: ${msg}`);
+              } else if (detail.isUpdated === false && detail.lastUpdatedAt === null) {
+                itemWarnings.push(`${label}: ainda não sincronizado ou sem consentimento neste banco.`);
+              }
+            }
+          }
+        } catch (metaErr: any) {
+          // Some personal tokens may restrict /items/:id; derive bank name from accounts below
+          if (metaErr?.status === 404) {
+            throw new Error(
+              'Item ID não encontrado na sua conta Meu Pluggy. Confira se o ID foi copiado corretamente.'
+            );
+          }
         }
 
-        const institution = mapConnectorToInstitution(bankName);
+        let institution = mapConnectorToInstitution(bankName);
 
         // Fetch Accounts (BANK + CREDIT)
         const accResp = await pluggyFetch(`/accounts?itemId=${encodeURIComponent(itemId)}`, apiKey);
         const accList: any[] = Array.isArray(accResp?.results) ? accResp.results : [];
 
-        if (bankName === 'Banco Open Finance' && accList[0]?.bankData?.transferNumber) {
-          bankName = accList[0]?.name || bankName;
+        if (bankName === 'Banco Open Finance' && accList.length > 0) {
+          bankName = accList[0]?.marketingName || accList[0]?.name || bankName;
+          institution = mapConnectorToInstitution(bankName);
         }
 
         syncedItems.push({
@@ -235,23 +342,57 @@ export default async function handler(req: any, res: any) {
           bankName,
           institution,
           status: itemStatus,
+          executionStatus,
           lastUpdatedAt,
         });
 
         for (const acc of accList) {
           const accType = String(acc.type || '').toUpperCase();
+          const accSubtype = String(acc.subtype || '').toUpperCase();
+          const isCreditCard = accType === 'CREDIT' || accSubtype.includes('CREDIT');
           const accInst =
             institution !== 'outro' ? institution : mapConnectorToInstitution(String(acc.name || ''));
 
-          if (accType === 'CREDIT') {
-            const closeDateStr = String(acc.creditData?.balanceCloseDate || '');
-            const dueDateStr = String(acc.creditData?.balanceDueDate || '');
-            const closingDay = /^\d{4}-\d{2}-\d{2}/.test(closeDateStr)
-              ? parseInt(closeDateStr.slice(8, 10), 10) || 25
-              : 25;
-            const dueDay = /^\d{4}-\d{2}-\d{2}/.test(dueDateStr)
+          if (isCreditCard) {
+            cardsCount += 1;
+
+            // Fetch official credit card bills (/bills?accountId=...) to obtain exact dueDate & open bill amount
+            let latestBill: any = null;
+            try {
+              const billsResp = await pluggyFetch(
+                `/bills?accountId=${encodeURIComponent(acc.id)}`,
+                apiKey
+              );
+              const billList: any[] = Array.isArray(billsResp?.results) ? billsResp.results : [];
+              billsCount += billList.length;
+              if (billList.length > 0) {
+                const sortedBills = [...billList].sort((a, b) =>
+                  String(b?.dueDate || '').localeCompare(String(a?.dueDate || ''))
+                );
+                latestBill = sortedBills[0];
+              }
+            } catch {
+              // Bills endpoint optional on some connectors
+            }
+
+            const closeDateStr = String(
+              acc.creditData?.balanceCloseDate || latestBill?.closingDate || ''
+            );
+            const dueDateStr = String(
+              acc.creditData?.balanceDueDate || latestBill?.dueDate || ''
+            );
+            const hasExactDue = /^\d{4}-\d{2}-\d{2}/.test(dueDateStr);
+            const hasExactClose = /^\d{4}-\d{2}-\d{2}/.test(closeDateStr);
+
+            const dueDay = hasExactDue
               ? parseInt(dueDateStr.slice(8, 10), 10) || 5
               : 5;
+            const closingDay = hasExactClose
+              ? parseInt(closeDateStr.slice(8, 10), 10) || 25
+              : hasExactDue
+              ? ((dueDay - 7 + 28 - 1) % 28) + 1
+              : 25;
+
             const rawBrand = String(acc.creditData?.brand || 'mastercard').toLowerCase();
             const brand = rawBrand.includes('visa')
               ? 'visa'
@@ -262,6 +403,14 @@ export default async function handler(req: any, res: any) {
               : 'mastercard';
             const numStr = String(acc.number || '').replace(/\D/g, '');
 
+            const officialLimit =
+              Number(acc.creditData?.creditLimit) ||
+              Number(acc.creditData?.availableCreditLimit) ||
+              0;
+            const officialCardBalance =
+              Math.abs(Number(acc.balance) || 0) ||
+              Math.abs(Number(latestBill?.totalAmount) || 0);
+
             if (syncAccounts) {
               normalizedCards.push({
                 pluggyId: String(acc.id),
@@ -269,49 +418,56 @@ export default async function handler(req: any, res: any) {
                 name: friendlyAccountName(acc.marketingName || acc.name || bankName, accInst, true),
                 institution: accInst,
                 brand,
-                limit: Math.max(0, Number(acc.creditData?.creditLimit) || 5000),
+                limit: Math.max(0, officialLimit) || 5000,
                 closingDay,
                 dueDay,
                 lastFour: numStr.length >= 4 ? numStr.slice(-4) : undefined,
-                balance: Math.abs(Number(acc.balance) || 0),
+                balance: officialCardBalance,
+                hasExactDates: hasExactDue || hasExactClose,
               });
             }
-          } else if (syncAccounts) {
-            normalizedAccounts.push({
-              pluggyId: String(acc.id),
-              itemId,
-              name: friendlyAccountName(acc.marketingName || acc.name || bankName, accInst, false),
-              institution: accInst,
-              subtype: String(acc.subtype || 'CHECKING_ACCOUNT').toLowerCase().includes('saving')
-                ? 'savings'
-                : 'checking',
-              balance: Number(acc.balance) || 0,
-            });
+          } else {
+            accountsCount += 1;
+            if (syncAccounts) {
+              normalizedAccounts.push({
+                pluggyId: String(acc.id),
+                itemId,
+                name: friendlyAccountName(acc.marketingName || acc.name || bankName, accInst, false),
+                institution: accInst,
+                subtype: accSubtype.includes('SAVING') ? 'savings' : 'checking',
+                balance: Number(acc.balance) || 0,
+              });
+            }
           }
 
-          // Fetch Transactions for this account
+          // Fetch Transactions for this account (with pagination up to 4 pages)
           if (syncTransactions) {
             try {
-              const txResp = await pluggyFetch(
-                `/transactions?accountId=${encodeURIComponent(acc.id)}&from=${encodeURIComponent(defaultFrom)}&pageSize=500`,
-                apiKey
+              const txList = await pluggyFetchAllPages(
+                `/transactions?accountId=${encodeURIComponent(acc.id)}&from=${encodeURIComponent(defaultFrom)}`,
+                apiKey,
+                4
               );
-              const txList: any[] = Array.isArray(txResp?.results) ? txResp.results : [];
+              let accTxCount = 0;
+
               for (const tx of txList) {
                 const rawAmt = Number(tx.amount) || 0;
                 if (Math.abs(rawAmt) < 0.01) continue;
                 const txDate = String(tx.date || '').slice(0, 10);
                 if (!/^\d{4}-\d{2}-\d{2}$/.test(txDate)) continue;
 
-                const isCreditCard = accType === 'CREDIT';
-                // In Pluggy: on BANK accounts, DEBIT (negative) = expense, CREDIT (positive) = income.
-                // On CREDIT card accounts, positive/DEBIT = purchase (expense), negative/CREDIT = refund/payment.
+                // Trust Pluggy's explicit tx.type (DEBIT = expense, CREDIT = income) FIRST
+                // to avoid flipping credit card purchases when a bank sends DEBIT with a negative amount!
                 const pluggyTxType = String(tx.type || '').toUpperCase();
                 let mappedType: 'income' | 'expense';
-                if (isCreditCard) {
-                  mappedType = pluggyTxType === 'CREDIT' || rawAmt < 0 ? 'income' : 'expense';
+                if (pluggyTxType === 'DEBIT') {
+                  mappedType = 'expense';
+                } else if (pluggyTxType === 'CREDIT') {
+                  mappedType = 'income';
+                } else if (isCreditCard) {
+                  mappedType = rawAmt < 0 ? 'income' : 'expense';
                 } else {
-                  mappedType = pluggyTxType === 'CREDIT' || rawAmt > 0 ? 'income' : 'expense';
+                  mappedType = rawAmt > 0 ? 'income' : 'expense';
                 }
 
                 // Skip credit card bill payment refunds inside card statement to prevent double counting
@@ -320,7 +476,11 @@ export default async function handler(req: any, res: any) {
                   .normalize('NFD')
                   .replace(/[\u0300-\u036f]/g, '')
                   .toLowerCase();
-                if (isCreditCard && mappedType === 'income' && /pagamento.*fatura|pagto.*fatura|fatura paga/.test(descNorm)) {
+                if (
+                  isCreditCard &&
+                  mappedType === 'income' &&
+                  /pagamento.*fatura|pagto.*fatura|fatura paga|pagamento recebido/.test(descNorm)
+                ) {
                   continue;
                 }
 
@@ -352,21 +512,41 @@ export default async function handler(req: any, res: any) {
                   installmentNumber: tx.creditCardMetadata?.installmentNumber || undefined,
                   totalInstallments: tx.creditCardMetadata?.totalInstallments || undefined,
                 });
+                accTxCount += 1;
+                transactionsCount += 1;
+                if (isCreditCard) cardTransactionsCount += 1;
               }
-            } catch {
-              // Continue syncing other accounts even if one account has no transactions
+
+              if (isCreditCard && accTxCount === 0 && Math.abs(Number(acc.balance) || 0) > 0) {
+                itemWarnings.push(
+                  `Cartão "${acc.marketingName || acc.name || bankName}" veio com fatura de R$ ${Math.abs(Number(acc.balance)).toFixed(2).replace('.', ',')}, mas 0 compras no período selecionado. Tente sincronizar com "Todo o ano" ou verifique as permissões de fatura no Meu Pluggy.`
+                );
+              }
+            } catch (txErr: any) {
+              itemWarnings.push(
+                describePluggyError(
+                  txErr,
+                  isCreditCard ? `Transações do cartão (${acc.name || bankName})` : `Extrato (${acc.name || bankName})`
+                )
+              );
             }
           }
         }
 
-        // Fetch Investments for this item
+        if (syncAccounts && cardsCount === 0 && accountsCount > 0) {
+          itemWarnings.push(
+            `A Pluggy retornou ${accountsCount} conta(s) bancária(s), mas 0 cartões de crédito neste Item ID. Se você tem cartão no ${bankName}, confira no meu.pluggy.ai se o escopo "Cartões de crédito" foi autorizado no Open Finance.`
+          );
+        }
+
+        // Fetch Investments for this item (with pagination up to 4 pages)
         if (syncInvestments) {
           try {
-            const invResp = await pluggyFetch(
+            const invList = await pluggyFetchAllPages(
               `/investments?itemId=${encodeURIComponent(itemId)}`,
-              apiKey
+              apiKey,
+              4
             );
-            const invList: any[] = Array.isArray(invResp?.results) ? invResp.results : [];
             // Consolidate multiple tranches of the same product at the same bank
             // (e.g. Nubank exposes each Caixinha deposit as an individual CDB certificate)
             const groupedMap = new Map<
@@ -390,10 +570,18 @@ export default async function handler(req: any, res: any) {
             >();
 
             for (const inv of invList) {
+              if (String(inv.status || '').toUpperCase() === 'TOTAL_WITHDRAWAL') continue;
               const netBal = Number(inv.balance) || 0;
+              const qtyValBal = (Number(inv.quantity) || 0) * (Number(inv.value) || 0);
               // Use gross balance (inv.amount) when available so total matches the exact figure shown in the bank app (e.g. Nubank)
-              const bal = Number(inv.amount) > 0 ? Number(inv.amount) : netBal;
-              if (bal <= 0) continue;
+              const bal =
+                Number(inv.amount) > 0
+                  ? Number(inv.amount)
+                  : netBal > 0
+                  ? netBal
+                  : qtyValBal;
+              if (bal <= 0.009) continue;
+
               const invTaxes = (Number(inv.taxes) || 0) + (Number(inv.taxes2) || 0);
               const rawType = String(inv.type || '').toUpperCase();
               const rawSub = String(inv.subtype || '').toUpperCase();
@@ -492,15 +680,53 @@ export default async function handler(req: any, res: any) {
                 appliedDate: g.appliedDate,
                 trancheCount: g.trancheCount,
               });
+              investmentsCount += 1;
             }
-          } catch {
-            // Investments endpoint may not be enabled on every connector
+
+            if (investmentsCount === 0) {
+              const hint =
+                institution === 'btg'
+                  ? 'No BTG Pactual, a conta bancária e os investimentos frequentemente usam conectores/Item IDs separados (BTG Banking × BTG Investimentos) no meu.pluggy.ai.'
+                  : institution === 'nubank'
+                  ? 'No Nubank, confira se o compartilhamento de "Investimentos" (Fase 4B) foi marcado no consentimento Open Finance no app do Nubank.'
+                  : 'Confira se o consentimento de "Investimentos" foi autorizado neste banco no meu.pluggy.ai.';
+              itemWarnings.push(`0 investimentos retornados pela Pluggy neste Item ID. ${hint}`);
+            }
+          } catch (invErr: any) {
+            itemWarnings.push(describePluggyError(invErr, 'Investimentos'));
           }
         }
-      } catch (itemErr: any) {
-        itemErrors.push({
+
+        diagnostics.push({
           itemId,
-          message: itemErr?.message || 'Erro ao sincronizar este banco.',
+          bankName,
+          institution,
+          status: itemStatus,
+          executionStatus,
+          lastUpdatedAt,
+          accountsCount,
+          cardsCount,
+          billsCount,
+          transactionsCount,
+          cardTransactionsCount,
+          investmentsCount,
+          warnings: itemWarnings,
+        });
+      } catch (itemErr: any) {
+        const msg = itemErr?.message || 'Erro ao sincronizar este banco.';
+        itemErrors.push({ itemId, message: msg });
+        diagnostics.push({
+          itemId,
+          bankName: 'Falha na conexão',
+          institution: 'outro',
+          status: 'ERROR',
+          accountsCount,
+          cardsCount,
+          billsCount,
+          transactionsCount,
+          cardTransactionsCount,
+          investmentsCount,
+          warnings: [msg],
         });
       }
     }
@@ -512,6 +738,7 @@ export default async function handler(req: any, res: any) {
       cards: normalizedCards,
       transactions: normalizedTransactions,
       investments: normalizedInvestments,
+      diagnostics,
       errors: itemErrors,
     });
   } catch (err: any) {

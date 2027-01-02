@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BankAccount,
   BankCard,
@@ -224,7 +224,7 @@ interface FinanceContextValue {
   dismissOpenFinanceTx: (txId: string) => void;
   applyPluggySync: (
     payload: PluggySyncResponse,
-    options?: { sendNewTxsToReview?: boolean }
+    options?: { sendNewTxsToReview?: boolean; silentToast?: boolean }
   ) => PluggySyncResult;
   pendingPluggyReview: PendingOpenFinanceTx[];
   confirmPluggyReview: (
@@ -363,6 +363,8 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
   const [data, setData] = useState<PersistedUserData>(createEmptyUserData);
+  const dataRef = useRef<PersistedUserData>(data);
+  dataRef.current = data;
   const [cloudHydrated, setCloudHydrated] = useState(false);
   const [cloudLoading, setCloudLoading] = useState(false);
   const [syncStatus, setSyncStatus] = useState<'local' | 'syncing' | 'synced' | 'error'>('local');
@@ -1156,14 +1158,16 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const savedPlaces = data.savedPlaces ?? [];
 
   const setPluggyConfig = (cfg: PluggyConfig | undefined) => {
+    dataRef.current = { ...dataRef.current, pluggyConfig: cfg };
     setData((prev) => ({ ...prev, pluggyConfig: cfg }));
   };
 
   const applyPluggySync = (
     payload: PluggySyncResponse,
-    options?: { sendNewTxsToReview?: boolean }
+    options?: { sendNewTxsToReview?: boolean; silentToast?: boolean }
   ): PluggySyncResult => {
     const sendToReview = options?.sendNewTxsToReview !== false;
+    const silentToast = options?.silentToast === true;
     let addedAccounts = 0;
     let updatedAccounts = 0;
     let addedCards = 0;
@@ -1283,13 +1287,13 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         .toLowerCase()
         .replace(/[^a-z0-9]/g, '');
 
-    setData((prev) => {
-      pushUndo(prev.transactions);
-      const nextAccounts = [...prev.accounts];
-      const nextCards = [...prev.cards];
-      const nextInvestments = [...(prev.investments ?? [])];
-      const pluggyAccIdToVioraAccId = new Map<string, string>();
-      const pluggyCardIdToVioraCardId = new Map<string, string>();
+    const prev = dataRef.current;
+    pushUndo(prev.transactions);
+    const nextAccounts = [...prev.accounts];
+    const nextCards = [...prev.cards];
+    const nextInvestments = [...(prev.investments ?? [])];
+    const pluggyAccIdToVioraAccId = new Map<string, string>();
+    const pluggyCardIdToVioraCardId = new Map<string, string>();
 
       // Helper: net cashflow of completed transactions on a bank account (including paymentSplits)
       const getCompletedTxNetForAcc = (accountId: string, txList: Transaction[]): number => {
@@ -1366,8 +1370,8 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         const existingIdx = nextCards.findIndex(
           (c) =>
             c.pluggyId === pCard.pluggyId ||
-            (pCard.lastFour && c.lastFour === pCard.lastFour) ||
-            (inst !== 'outro' && c.institution === inst)
+            (pCard.lastFour && c.lastFour === pCard.lastFour && c.institution === inst) ||
+            (!c.pluggyId && inst !== 'outro' && c.institution === inst)
         );
         if (existingIdx >= 0) {
           const ex = nextCards[existingIdx];
@@ -1379,6 +1383,9 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
             ...ex,
             pluggyId: pCard.pluggyId,
             limit: pCard.limit > 0 ? pCard.limit : ex.limit,
+            lastFour: pCard.lastFour ?? ex.lastFour,
+            closingDay: pCard.hasExactDates && pCard.closingDay ? pCard.closingDay : ex.closingDay,
+            dueDay: pCard.hasExactDates && pCard.dueDay ? pCard.dueDay : ex.dueDay,
             linkedAccountId: shouldRelink ? matchingBankAcc.id : ex.linkedAccountId ?? matchingBankAcc?.id,
           };
           pluggyCardIdToVioraCardId.set(pCard.pluggyId, ex.id);
@@ -1782,7 +1789,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         nextLastProfit[bKey] = ofProfit;
       }
 
-      return {
+      const nextData: PersistedUserData = {
         ...prev,
         accounts: pruneUnusedDefaultAccount(nextAccounts, mergedTransactions),
         cards: nextCards,
@@ -1796,21 +1803,32 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
             }
           : undefined,
       };
-    });
+      dataRef.current = nextData;
+      setData(nextData);
 
     if (queuedConflicts.length > 0) {
-      setPendingInvestmentConflicts(queuedConflicts);
+      setPendingInvestmentConflicts((prevConflicts) => {
+        const merged = [...prevConflicts];
+        for (const q of queuedConflicts) {
+          const idx = merged.findIndex((c) => c.brokerKey === q.brokerKey);
+          if (idx >= 0) merged[idx] = q;
+          else merged.push(q);
+        }
+        return merged;
+      });
     }
-    if (addedTransactions > 0) {
-      showToast(
-        `${addedTransactions} movimentação(ões) do Open Finance importada(s) com categoria automática — confirme quando quiser.`,
-        true
-      );
-    } else if (queuedConflicts.length === 0) {
-      showToast(
-        `Open Finance sincronizado: contas e ${syncedInvestments} investimento(s) atualizados.`,
-        false
-      );
+    if (!silentToast) {
+      if (addedTransactions > 0) {
+        showToast(
+          `${addedTransactions} movimentação(ões) do Open Finance importada(s) com categoria automática — confirme quando quiser.`,
+          true
+        );
+      } else if (queuedConflicts.length === 0) {
+        showToast(
+          `Open Finance sincronizado: contas e ${syncedInvestments} investimento(s) atualizados.`,
+          false
+        );
+      }
     }
 
     return {

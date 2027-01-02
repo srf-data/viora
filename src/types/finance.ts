@@ -309,6 +309,22 @@ export interface PendingOpenFinanceTx {
   };
 }
 
+export interface PluggyItemDiagnostic {
+  itemId: string;
+  bankName: string;
+  institution: string;
+  status: string;
+  executionStatus?: string;
+  lastUpdatedAt?: string;
+  accountsCount: number;
+  cardsCount: number;
+  billsCount: number;
+  transactionsCount: number;
+  cardTransactionsCount: number;
+  investmentsCount: number;
+  warnings: string[];
+}
+
 export interface PluggySyncResponse {
   syncedAt: string;
   items: Array<{
@@ -316,6 +332,7 @@ export interface PluggySyncResponse {
     bankName: string;
     institution: string;
     status: string;
+    executionStatus?: string;
     lastUpdatedAt?: string;
   }>;
   accounts: Array<{
@@ -337,6 +354,7 @@ export interface PluggySyncResponse {
     dueDay: number;
     lastFour?: string;
     balance: number;
+    hasExactDates?: boolean;
   }>;
   transactions: Array<{
     pluggyId: string;
@@ -356,6 +374,7 @@ export interface PluggySyncResponse {
     totalInstallments?: number;
   }>;
   investments: PluggySyncedInvestment[];
+  diagnostics?: PluggyItemDiagnostic[];
   errors?: Array<{ itemId: string; message: string }>;
 }
 
