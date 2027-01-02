@@ -153,9 +153,14 @@ export default async function handler(req: any, res: any) {
             // Continue even if accounts endpoint fails for one item
           }
 
-          // 2. Fetch & consolidate investments (using gross inv.amount to match bank app balance)
+          // 2. Fetch & consolidate investments (using Pluggy v2 cursor endpoint with safe fallback)
           try {
-            const invResp = await pluggyFetch(`/investments?itemId=${encodeURIComponent(itemId)}`, apiKey);
+            let invResp: any;
+            try {
+              invResp = await pluggyFetch(`/v2/investments?itemId=${encodeURIComponent(itemId)}`, apiKey);
+            } catch {
+              invResp = await pluggyFetch(`/investments?itemId=${encodeURIComponent(itemId)}`, apiKey);
+            }
             const invList: any[] = Array.isArray(invResp?.results) ? invResp.results : [];
             const gMap = new Map<string, any>();
 

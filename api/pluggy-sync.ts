@@ -99,17 +99,80 @@ async function pluggyFetch(path: string, apiKey: string) {
   return resp.json();
 }
 
-async function pluggyFetchAllPages(basePath: string, apiKey: string, maxPages = 4): Promise<any[]> {
+async function pluggyFetchCursorPages(
+  endpointBase: string,
+  initialQuery: string,
+  apiKey: string,
+  maxPages = 6
+): Promise<any[]> {
   const all: any[] = [];
-  const sep = basePath.includes('?') ? '&' : '?';
-  for (let page = 1; page <= maxPages; page++) {
-    const data = await pluggyFetch(`${basePath}${sep}pageSize=500&page=${page}`, apiKey);
+  const seenPaths = new Set<string>();
+  let nextPath: string | null = `${endpointBase}?${initialQuery}`;
+
+  for (let page = 1; page <= maxPages && nextPath; page++) {
+    if (seenPaths.has(nextPath)) break;
+    seenPaths.add(nextPath);
+
+    const data = await pluggyFetch(nextPath, apiKey);
     const results: any[] = Array.isArray(data?.results) ? data.results : [];
     all.push(...results);
-    const totalPages = Number(data?.totalPages) || 1;
-    if (page >= totalPages || results.length < 500) break;
+
+    const rawNext = data?.next;
+    if (!rawNext || typeof rawNext !== 'string') {
+      nextPath = null;
+      break;
+    }
+
+    if (rawNext.startsWith('http://') || rawNext.startsWith('https://')) {
+      try {
+        const u = new URL(rawNext);
+        nextPath = `${u.pathname}${u.search}`;
+      } catch {
+        nextPath = null;
+      }
+    } else if (rawNext.startsWith('/')) {
+      nextPath = rawNext;
+    } else if (rawNext.startsWith('?')) {
+      nextPath = `${endpointBase}${rawNext}`;
+    } else {
+      nextPath = `${endpointBase}?${initialQuery}&after=${encodeURIComponent(rawNext)}`;
+    }
   }
   return all;
+}
+
+async function pluggyFetchTransactionsV2(
+  accountId: string,
+  dateFrom: string,
+  apiKey: string
+): Promise<any[]> {
+  const query = `accountId=${encodeURIComponent(accountId)}&dateFrom=${encodeURIComponent(dateFrom)}`;
+  try {
+    return await pluggyFetchCursorPages('/v2/transactions', query, apiKey, 6);
+  } catch (err: any) {
+    // Only fall back to legacy v1 if v2 ever returns 404
+    if (err?.status === 404) {
+      const legacy = await pluggyFetch(
+        `/transactions?accountId=${encodeURIComponent(accountId)}&from=${encodeURIComponent(dateFrom)}`,
+        apiKey
+      );
+      return Array.isArray(legacy?.results) ? legacy.results : [];
+    }
+    throw err;
+  }
+}
+
+async function pluggyFetchInvestments(itemId: string, apiKey: string): Promise<any[]> {
+  const query = `itemId=${encodeURIComponent(itemId)}`;
+  try {
+    return await pluggyFetchCursorPages('/v2/investments', query, apiKey, 4);
+  } catch (err: any) {
+    // Fall back to /investments without legacy page/pageSize params (which can return 400)
+    if (err?.status === 404 || err?.status === 400) {
+      return await pluggyFetchCursorPages('/investments', query, apiKey, 4);
+    }
+    throw err;
+  }
 }
 
 function describePluggyError(err: any, productLabel: string): string {
@@ -500,14 +563,10 @@ export default async function handler(req: any, res: any) {
             }
           }
 
-          // Fetch Transactions for this account (with pagination up to 4 pages)
+          // Fetch Transactions for this account via Pluggy v2 cursor pagination (/v2/transactions)
           if (syncTransactions) {
             try {
-              const txList = await pluggyFetchAllPages(
-                `/transactions?accountId=${encodeURIComponent(acc.id)}&from=${encodeURIComponent(defaultFrom)}`,
-                apiKey,
-                4
-              );
+              const txList = await pluggyFetchTransactionsV2(String(acc.id), defaultFrom, apiKey);
               let accTxCount = 0;
 
               for (const tx of txList) {
@@ -599,14 +658,10 @@ export default async function handler(req: any, res: any) {
           );
         }
 
-        // Fetch Investments for this item (with pagination up to 4 pages)
+        // Fetch Investments for this item via Pluggy v2 cursor pagination (with safe /investments fallback)
         if (syncInvestments) {
           try {
-            const invList = await pluggyFetchAllPages(
-              `/investments?itemId=${encodeURIComponent(itemId)}`,
-              apiKey,
-              4
-            );
+            const invList = await pluggyFetchInvestments(itemId, apiKey);
             // Consolidate multiple tranches of the same product at the same bank
             // (e.g. Nubank exposes each Caixinha deposit as an individual CDB certificate)
             const groupedMap = new Map<

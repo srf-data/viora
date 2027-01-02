@@ -25,6 +25,7 @@ import { BankAccount, BankCard, BankInstitution, CardBrand, PaymentMethod } from
 import {
   computeCardDueDateISO,
   formatBRL,
+  formatCardNameTitleCase,
   formatCompactBRL,
   formatShortDateBR,
   getActiveInvoiceDueDateISO,
@@ -1021,8 +1022,8 @@ export const CardsAccountsPage: React.FC = () => {
               <div>
                 <h3 className="text-sm font-semibold">
                   {invoiceView === 'upcoming'
-                    ? `Faturas Abertas & Projeção — ${activeCard.name}`
-                    : `Faturas Anteriores — ${activeCard.name}`}
+                    ? `Faturas Abertas & Projeção — ${formatCardNameTitleCase(activeCard.name)}`
+                    : `Faturas Anteriores — ${formatCardNameTitleCase(activeCard.name)}`}
                 </h3>
                 <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
                   {invoiceView === 'upcoming'
@@ -1312,7 +1313,9 @@ export const CardsAccountsPage: React.FC = () => {
           <div className="viora-card p-5 space-y-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h3 className="text-sm font-semibold">Compras Parceladas — {activeCard.name}</h3>
+                <h3 className="text-sm font-semibold">
+                  Compras Parceladas — {formatCardNameTitleCase(activeCard.name)}
+                </h3>
                 <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
                   {activeCardInstallments.active.length > 0
                     ? `Saldo restante em parcelas abertas: ${formatBRL(activeCardInstallments.activeRemainingTotal, privacyMode)}`

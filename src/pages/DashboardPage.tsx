@@ -48,6 +48,7 @@ import { PaymentMethod, Transaction, TransactionType } from '../types/finance';
 import {
   computeCardDueDateISO,
   formatBRL,
+  formatCardNameTitleCase,
   formatCompactBRL,
   formatDateBR,
   formatShortDateBR,
@@ -1122,7 +1123,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
               className="text-xs px-2.5 py-1.5 rounded-xl font-medium cursor-pointer"
               style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent-secondary)' }}
             >
-              Cartão: {selectedCard.name} ✕
+              Cartão: {formatCardNameTitleCase(selectedCard.name)} ✕
             </button>
           )}
         </div>
@@ -1210,7 +1211,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
                         border: '1px solid var(--border-subtle)',
                       }}
                     >
-                      {c.name}
+                      {formatCardNameTitleCase(c.name)}
                     </button>
                   ))}
                 </div>
@@ -2147,7 +2148,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onOpenQuickEntry }
                               card && (
                                 <>
                                   <span>·</span>
-                                  <span className="truncate">{card.name}</span>
+                                  <span className="truncate">{formatCardNameTitleCase(card.name)}</span>
                                 </>
                               )
                             )}
